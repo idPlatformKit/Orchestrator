@@ -137,6 +137,36 @@ The platform doesn't know languages or frameworks, only images. An image works w
 
 [`examples/app/hello`](../../examples/app/hello) is a minimal Go app that follows it, and answers `/` with the name of the database it reaches.
 
+## From an app's repository to prod
+
+An `App` isn't written by hand: each app's repository has an `app.yaml` and a CI that writes the `App` on the instances repository. [idPlatformKit/app-template-go](https://github.com/idPlatformKit/app-template-go) is the starting point of a Go REST API that does, and its README says how to set it up.
+
+```mermaid
+flowchart LR
+    P[Push to main] --> CI[ci: test, build the image once, by digest]
+    CI --> PR1["PR: apps/&lt;tenant&gt;-staging/&lt;name&gt;.yaml"]
+    PR1 -->|merge| S[Argo CD: staging]
+    S --> PRO["promote (by hand): same spec, same digest"]
+    PRO --> PR2["PR: apps/&lt;tenant&gt;-prod/&lt;name&gt;.yaml"]
+    PR2 -->|merge| PROD[Argo CD: prod]
+```
+
+- The CI builds the image once, for amd64 and arm64, and publishes it to `ghcr.io/<owner>/<repo>`. It turns `app.yaml` into an `App` (everything but `name` is the spec; it adds `images.app`, by digest) and opens `Deploy <name> to <tenant>-staging` on the instances repository. An older open deployment pull request of the same app is closed as superseded.
+- `promote` copies to prod what runs in staging: the spec and the digest of the staging `App` on the instances repository's `main`, not the repository's current `app.yaml`. Prod's own annotations are kept, and staging's aren't copied: a deletion confirmed in staging can't reach prod.
+- Both write to the instances repository as the installation's **deployer GitHub App**, with short-lived tokens limited to that repository: a workflow's own token can't write to another repository. The pull requests are reviewed and merged like any other change.
+
+What was observed with [idpk-test/hello-go](https://github.com/idpk-test/hello-go), created from the template in the `demo` tenant of the test installation:
+
+- A push to `main` ran the tests, built the image, and opened [idpk-test/instances#8](https://github.com/idpk-test/instances/pull/8), authored by `idplatformkit-deployer-idpk-test[bot]`, validated by the instances repository's CI.
+- Merged at 21:45:39, the `App` was `Ready` at 21:45:55, and the API answered over HTTPS through the Gateway: `POST /items` wrote to its database, `GET /items` read it back.
+- `promote` opened [idpk-test/instances#9](https://github.com/idpk-test/instances/pull/9) with the same spec and digest. Merged at 20:55:48 (a day later), Argo CD created the `App` 30 seconds later, `Ready` 9 seconds after that: 2 replicas, a `PodDisruptionBudget`, the image staging ran, and its own database (empty: staging's data isn't in it).
+
+Found on the way:
+
+- **The template's own CI would deploy.** The first version built and deployed on every push to `main`, in the template repository too. Both jobs now skip a repository that is itself a template (`github.event.repository.is_template`).
+- **The first push of a new repository deploys with the template's name.** Creating `hello-go` from the template pushed an initial commit; `IDPK_TENANT` was set right after, while that run was still building, so it deployed the app under the template's name, `app`, and opened `Deploy app to demo-staging` (closed by hand). Set `IDPK_TENANT` only after renaming the app in `app.yaml`: until then, the deployment stops on the missing configuration.
+- **GHCR packages start private, even for a public repository**, and the platform pulls images anonymously: anonymous pull answered `403`. Making the package public was refused at first: the `idpk-test` org didn't allow public packages (Settings → Packages → Package creation). Both steps are in the template's README.
+
 ## The function
 
 The `App` composition is one step, `function-app`, a composition function written in Go with [function-sdk-go](https://github.com/crossplane/function-sdk-go), in [`functions/app`](../../functions/app). Patch-and-transform and go-templating were set aside: resolving references, deciding the order and computing readiness per kind are code, and Go makes them testable.
@@ -204,5 +234,6 @@ On kind, with the GitOps flow tracking the branch and the function installed fro
 - One kind of component (Deployment) and one kind of service (`postgres`). Not yet: workers scaled on queues, scheduled tasks (`CronJob`), the `migrate` Job, gRPC routes, `calls`, OpenBao secrets in `env`, sidecars.
 - Hostnames are `<app>-<namespace>`, one DNS label under the Gateway's wildcard certificate, at most 63 characters: the `App` is refused when it's longer.
 - The Gateway accepts routes from every namespace ([gateway.md](../gateway.md#limits)): a tenant could publish a route for another app's hostname.
-- No Backstage template, catalog entity or app repository skeleton yet: an `App` is written by hand.
+- No Backstage template or catalog entity for apps yet: an app's repository is created from [app-template-go](https://github.com/idPlatformKit/app-template-go) by hand, and configured as its README says. One skeleton (Go), one image per app.
+- Images are pulled anonymously: an app's image must be public.
 - Replicas and resources aren't configurable per environment beyond the rules above.
