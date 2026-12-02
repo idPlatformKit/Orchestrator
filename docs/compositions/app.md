@@ -139,7 +139,7 @@ The platform doesn't know languages or frameworks, only images. An image works w
 
 ## From an app's repository to prod
 
-An `App` isn't written by hand: each app's repository has an `app.yaml` and a CI that writes the `App` on the instances repository. [idPlatformKit/app-template-go](https://github.com/idPlatformKit/app-template-go) is the starting point of a Go REST API that does, and its README says how to set it up.
+An `App` isn't written by hand: each app's repository has an `app.yaml` and a CI that writes the `App` on the instances repository. [idPlatformKit/app-template-go](https://github.com/idPlatformKit/app-template-go) is the starting point of a Go REST API that does, and its README says how to set it up. The portal's **New app** template ([portal#17](https://github.com/idPlatformKit/portal/pull/17)) creates an app's repository from it: in the installation's org, with the app's name in `app.yaml`, its tenant in `.idpk/config.yaml` and its catalog entity, all in the first commit.
 
 ```mermaid
 flowchart LR
@@ -161,11 +161,13 @@ What was observed with [idpk-test/hello-go](https://github.com/idpk-test/hello-g
 - Merged at 21:45:39, the `App` was `Ready` at 21:45:55, and the API answered over HTTPS through the Gateway: `POST /items` wrote to its database, `GET /items` read it back.
 - `promote` opened [idpk-test/instances#9](https://github.com/idpk-test/instances/pull/9) with the same spec and digest. Merged at 20:55:48 (a day later), Argo CD created the `App` 30 seconds later, `Ready` 9 seconds after that: 2 replicas, a `PodDisruptionBudget`, the image staging ran, and its own database (empty: staging's data isn't in it).
 
+Then with [idpk-test/notes](https://github.com/idpk-test/notes), created from the portal's New app template in the same tenant: its first CI run opened [idpk-test/instances#10](https://github.com/idpk-test/instances/pull/10), `Deploy notes to demo-staging`, with no setting changed by hand. 25 seconds after the merge, the `App` was `Ready` and the API answered over HTTPS. Its image was public right away (see below).
+
 Found on the way:
 
 - **The template's own CI would deploy.** The first version built and deployed on every push to `main`, in the template repository too. Both jobs now skip a repository that is itself a template (`github.event.repository.is_template`).
-- **The first push of a new repository deploys with the template's name.** Creating `hello-go` from the template pushed an initial commit; `IDPK_TENANT` was set right after, while that run was still building, so it deployed the app under the template's name, `app`, and opened `Deploy app to demo-staging` (closed by hand). Set `IDPK_TENANT` only after renaming the app in `app.yaml`: until then, the deployment stops on the missing configuration.
-- **GHCR packages start private, even for a public repository**, and the platform pulls images anonymously: anonymous pull answered `403`. Making the package public was refused at first: the `idpk-test` org didn't allow public packages (Settings → Packages → Package creation). Both steps are in the template's README.
+- **The first push of a new repository deploys with the template's name.** Creating `hello-go` from the template pushed an initial commit; `IDPK_TENANT` was set right after, while that run was still building, so it deployed the app under the template's name, `app`, and opened `Deploy app to demo-staging` (closed by hand). The tenant then moved from that repository variable to `.idpk/config.yaml` ([app-template-go#2](https://github.com/idPlatformKit/app-template-go/pull/2)), so the name and the tenant can be set in the same commit, the first one when the New app template creates the repository. Setting the variable from the portal would also have needed the user's `repo` scope, which opens their private repositories.
+- **GHCR packages start private, even for a public repository**, and the platform pulls images anonymously: anonymous pull answered `403`. Making the package public was refused at first: the `idpk-test` org didn't allow public packages (Settings → Packages → Package creation). Once it did, `notes`'s package was public as soon as its CI published it (anonymous pull: `200`), without any change by hand: a package published by a repository's workflow takes the repository's visibility, provided the org allows it. `hello-go`'s, published before, had stayed private. Allowing public packages is a step of the org's setup in the template's README.
 
 ## The function
 
@@ -234,6 +236,6 @@ On kind, with the GitOps flow tracking the branch and the function installed fro
 - One kind of component (Deployment) and one kind of service (`postgres`). Not yet: workers scaled on queues, scheduled tasks (`CronJob`), the `migrate` Job, gRPC routes, `calls`, OpenBao secrets in `env`, sidecars.
 - Hostnames are `<app>-<namespace>`, one DNS label under the Gateway's wildcard certificate, at most 63 characters: the `App` is refused when it's longer.
 - The Gateway accepts routes from every namespace ([gateway.md](../gateway.md#limits)): a tenant could publish a route for another app's hostname.
-- No Backstage template or catalog entity for apps yet: an app's repository is created from [app-template-go](https://github.com/idPlatformKit/app-template-go) by hand, and configured as its README says. One skeleton (Go), one image per app.
+- One skeleton (Go), one image per app. The deployer GitHub App and public packages are set up once per org, by hand.
 - Images are pulled anonymously: an app's image must be public.
 - Replicas and resources aren't configurable per environment beyond the rules above.
