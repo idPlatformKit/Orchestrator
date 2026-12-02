@@ -556,6 +556,9 @@ func TestMigration(t *testing.T) {
 		if st := c.Status["migration"].(map[string]any)["state"]; st != "Running" {
 			t.Errorf("state %v", st)
 		}
+		if !c.Poll {
+			t.Error("a running migration must poll: Crossplane isn't called again when the Job finishes")
+		}
 	})
 
 	t.Run("ComponentsGetTheNewImageOnceItSucceeded", func(t *testing.T) {
@@ -572,6 +575,9 @@ func TestMigration(t *testing.T) {
 		}
 		if c.Resources[n].Ready != resource.ReadyTrue {
 			t.Error("a succeeded Job is ready")
+		}
+		if c.Poll {
+			t.Error("nothing to poll for once the migration succeeded")
 		}
 	})
 

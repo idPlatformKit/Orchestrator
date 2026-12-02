@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/crossplane/function-sdk-go/errors"
 	"github.com/crossplane/function-sdk-go/logging"
@@ -17,6 +18,7 @@ import (
 	"github.com/crossplane/function-sdk-go/resource"
 	"github.com/crossplane/function-sdk-go/resource/composed"
 	"github.com/crossplane/function-sdk-go/response"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -139,6 +141,13 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 		return rsp, nil
 	}
 
+	// Crossplane doesn't call the function again when a Job finishes: without
+	// this, a migration's end is only seen at the next periodic reconcile, a
+	// minute later.
+	if c.Poll {
+		rsp.Meta.Ttl = durationpb.New(migrationPoll)
+	}
+
 	for _, w := range c.Waiting {
 		response.Normal(rsp, w)
 	}
@@ -217,7 +226,12 @@ type Composed struct {
 	Waiting []string
 	// Data kept although the spec no longer asks for it.
 	Warnings []string
+	// A migration is running: call the function again soon.
+	Poll bool
 }
+
+// How often the function is called while a migration runs.
+const migrationPoll = 10 * time.Second
 
 // Confirmed is the set of services whose data may be deleted.
 type Confirmed struct {
@@ -765,6 +779,7 @@ func composeMigration(app, ns string, spec Spec, servicesReady map[string]bool, 
 			"the migration Job %s failed: the components keep their current images. Push a fixed version, or delete the Job to run it again", name))
 	default:
 		out.Waiting = append(out.Waiting, fmt.Sprintf("the migration Job %s is running", name))
+		out.Poll = true
 	}
 	add(out, rn, map[string]any{
 		"apiVersion": "batch/v1",

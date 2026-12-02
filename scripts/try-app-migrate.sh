@@ -16,15 +16,18 @@ app=apps.platform.idplatformkit.io/hello   # "app" alone is Argo CD's Applicatio
 timeout=300
 
 state() { kubectl get "$app" -n "$ns" -o jsonpath='{.status.migration.state}'; }
+job() { kubectl get "$app" -n "$ns" -o jsonpath='{.status.migration.job}'; }
 web_image() { kubectl get deployment hello-web -n "$ns" -o jsonpath='{.spec.template.spec.containers[0].image}'; }
+# wait_state <state> <previous job>: the status of a new Job, not the one the
+# status showed before the change was reconciled.
 wait_state() {
-  local want=$1 start
+  local want=$1 previous=$2 start
   start=$(date +%s)
-  until [ "$(state)" = "$want" ]; do
+  until [ "$(job)" != "$previous" ] && [ "$(state)" = "$want" ]; do
     [ $(( $(date +%s) - start )) -lt "$timeout" ] || { echo "FAIL: the migration isn't $want after ${timeout}s: $(state)" >&2; exit 1; }
     sleep 3
   done
-  echo "migration $want after $(( $(date +%s) - start ))s: $(kubectl get "$app" -n "$ns" -o jsonpath='{.status.migration.job}')"
+  echo "migration $want after $(( $(date +%s) - start ))s: $(job)"
 }
 get() { curl -sS --fail --cacert .local-ca/ca.crt "$(kubectl get "$app" -n "$ns" -o jsonpath='{.status.url}')/"; }
 
@@ -44,19 +47,22 @@ kubectl delete job hello-cleanup-try -n "$ns" >/dev/null
 
 echo "--- a new version whose migration fails"
 old=$(web_image)
+first=$(job)
 arch=$(kubectl get nodes -o jsonpath='{.items[0].status.nodeInfo.architecture}')
 manifest=$(docker buildx imagetools inspect "$old" --raw |
   jq -r --arg a "$arch" '.manifests[] | select(.platform.os == "linux" and .platform.architecture == $a) | .digest')
 new="${old%@*}@$manifest"
 kubectl patch "$app" -n "$ns" --type merge -p "{\"spec\":{\"images\":{\"hello\":\"$new\"},\"migrate\":{\"env\":{\"MIGRATE_FAIL\":\"true\"}}}}" >/dev/null
-wait_state Failed
+wait_state Failed "$first"
+failed=$(job)
 [ "$(web_image)" = "$old" ] || { echo "FAIL: web runs $(web_image) although the migration failed" >&2; exit 1; }
 get >/dev/null
 echo "OK: web keeps $old and serves"
 
 echo "--- the migration fixed"
 kubectl patch "$app" -n "$ns" --type merge -p '{"spec":{"migrate":{"env":{"MIGRATE_FAIL":null}}}}' >/dev/null
-wait_state Succeeded
+wait_state Succeeded "$failed"
+fixed=$(job)
 start=$(date +%s)
 until [ "$(web_image)" = "$new" ]; do
   [ $(( $(date +%s) - start )) -lt "$timeout" ] || { echo "FAIL: web still runs $(web_image)" >&2; exit 1; }
@@ -68,6 +74,11 @@ echo "OK: web rolled out $new: $(get)"
 
 echo "--- restoring examples/app/app.yaml"
 kubectl apply -f examples/app/app.yaml >/dev/null
-wait_state Succeeded
-kubectl wait "$app" -n "$ns" --for=condition=Ready --timeout=${timeout}s >/dev/null
-echo "OK"
+wait_state Succeeded "$fixed"
+start=$(date +%s)
+until [ "$(web_image)" = "$old" ]; do
+  [ $(( $(date +%s) - start )) -lt "$timeout" ] || { echo "FAIL: web still runs $(web_image)" >&2; exit 1; }
+  sleep 3
+done
+kubectl rollout status deployment/hello-web -n "$ns" --timeout=${timeout}s >/dev/null
+echo "OK: web runs $old again"
