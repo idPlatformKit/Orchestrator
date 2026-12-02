@@ -1,6 +1,6 @@
 # Lets Crossplane manage what the App composition (functions/app) composes in
-# a tenant's environment namespaces: the components' Deployments, Services and
-# PodDisruptionBudgets, the NetworkPolicy that lets the Gateway in, and the
+# a tenant's environment namespaces: the components' Deployments, CronJobs,
+# Services and PodDisruptionBudgets, the migration's Jobs, the NetworkPolicy that lets the Gateway in, and the
 # HTTPRoute on the platform's Gateway. Aggregated into Crossplane's own
 # ClusterRole, like crossplane-tenant-native-resources (NetworkPolicies are
 # already granted there). The function reads each App's Namespace for its
@@ -14,6 +14,9 @@ metadata:
 rules:
   - apiGroups: ["apps"]
     resources: ["deployments"]
+    verbs: ["*"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
     verbs: ["*"]
   - apiGroups: [""]
     resources: ["services"]
