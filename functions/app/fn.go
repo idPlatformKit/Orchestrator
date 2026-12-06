@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/crossplane/function-sdk-go/errors"
 	"github.com/crossplane/function-sdk-go/logging"
@@ -14,6 +18,7 @@ import (
 	"github.com/crossplane/function-sdk-go/resource"
 	"github.com/crossplane/function-sdk-go/resource/composed"
 	"github.com/crossplane/function-sdk-go/response"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -25,6 +30,9 @@ const (
 	// Labels this function puts on what it composes.
 	labelApp       = "platform.idplatformkit.io/app"
 	labelComponent = "platform.idplatformkit.io/component"
+	// On the migration's Job, which isn't a component: no component's
+	// selector may match its pods.
+	labelTask = "platform.idplatformkit.io/task"
 
 	// The services whose data the team confirmed can be deleted, comma
 	// separated, or "*": until then, a service removed from the spec is
@@ -133,6 +141,13 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 		return rsp, nil
 	}
 
+	// Crossplane doesn't call the function again when a Job finishes: without
+	// this, a migration's end is only seen at the next periodic reconcile, a
+	// minute later.
+	if c.Poll {
+		rsp.Meta.Ttl = durationpb.New(migrationPoll)
+	}
+
 	for _, w := range c.Waiting {
 		response.Normal(rsp, w)
 	}
@@ -161,6 +176,7 @@ type Spec struct {
 	Images     map[string]string    `json:"images"`
 	Services   map[string]Service   `json:"services"`
 	Components map[string]Component `json:"components"`
+	Migrate    *Migrate             `json:"migrate"`
 }
 
 // Service is a service an app uses.
@@ -168,12 +184,24 @@ type Service struct {
 	Type string `json:"type"`
 }
 
-// Component is a process of an app.
+// Component is a process of an app: a Deployment, or a CronJob when it has
+// a schedule.
 type Component struct {
 	Image     string            `json:"image"`
+	Command   []string          `json:"command"`
 	Port      int64             `json:"port"`
+	Schedule  string            `json:"schedule"`
 	Env       map[string]string `json:"env"`
 	Expose    *Expose           `json:"expose"`
+	Resources Resources         `json:"resources"`
+}
+
+// Migrate is the task that runs, and must succeed, before a new version of
+// the app's components rolls out.
+type Migrate struct {
+	Image     string            `json:"image"`
+	Command   []string          `json:"command"`
+	Env       map[string]string `json:"env"`
 	Resources Resources         `json:"resources"`
 }
 
@@ -198,7 +226,12 @@ type Composed struct {
 	Waiting []string
 	// Data kept although the spec no longer asks for it.
 	Warnings []string
+	// A migration is running: call the function again soon.
+	Poll bool
 }
+
+// How often the function is called while a migration runs.
+const migrationPoll = 10 * time.Second
 
 // Confirmed is the set of services whose data may be deleted.
 type Confirmed struct {
@@ -291,6 +324,13 @@ func Compose(app, ns string, env Environment, spec Spec, confirmed Confirmed, ob
 			name, typ, name, annotationDeleteServices))
 	}
 
+	// The migration: a Job per version of the task, which must succeed
+	// before the components get new images.
+	mig, err := composeMigration(app, ns, spec, servicesReady, observed, out)
+	if err != nil {
+		return nil, err
+	}
+
 	// Components.
 	var routes []routeRule
 	for _, name := range sortedKeys(spec.Components) {
@@ -306,12 +346,24 @@ func Compose(app, ns string, env Environment, spec Spec, confirmed Confirmed, ob
 		if c.Expose != nil && c.Port == 0 {
 			return nil, errors.Errorf("component %q: expose needs a port", name)
 		}
+		scheduled := c.Schedule != ""
+		if scheduled && (c.Port != 0 || c.Expose != nil) {
+			return nil, errors.Errorf("component %q: a component with a schedule runs and exits: it can't have a port or expose", name)
+		}
+		// CronJob names are at most 52 characters: the CronJob controller
+		// appends a timestamp to name its Jobs.
+		if scheduled && len(app)+1+len(name) > 52 {
+			return nil, errors.Errorf("component %q: a scheduled component's name, %s-%s, is at most 52 characters long: shorten it or the App's", name, app, name)
+		}
 
 		// A component starts once the services it uses are ready: their
 		// connection Secrets exist then. Once deployed, it stays, even if a
 		// service is briefly not ready.
-		dn := resource.Name("deployment-" + name)
-		_, deployed := observed[dn]
+		rn := resource.Name("deployment-" + name)
+		if scheduled {
+			rn = resource.Name("cronjob-" + name)
+		}
+		o, deployed := observed[rn]
 		var missing []string
 		for _, s := range uses {
 			if !servicesReady[s] {
@@ -324,9 +376,35 @@ func Compose(app, ns string, env Environment, spec Spec, confirmed Confirmed, ob
 			continue
 		}
 
+		// Until the migration succeeds, a deployed component keeps the image
+		// it runs, and a new one isn't deployed.
+		if !mig.done {
+			if !deployed {
+				out.Waiting = append(out.Waiting, fmt.Sprintf("component %s waits for the migration", name))
+				cmpStatus[name] = map[string]any{"ready": false, "replicas": int64(0)}
+				continue
+			}
+			if current := runningImage(o, scheduled); current != "" && current != image {
+				out.Waiting = append(out.Waiting, fmt.Sprintf("component %s keeps its current image until the migration succeeds", name))
+				image = current
+			}
+		}
+
+		if scheduled {
+			add(out, rn, cronJob(app, name, ns, image, c, envVars), deployed)
+			st := map[string]any{"ready": deployed, "schedule": c.Schedule}
+			if deployed && o.Resource != nil {
+				if t, ok, _ := unstructured.NestedString(o.Resource.Object, "status", "lastSuccessfulTime"); ok {
+					st["lastSuccessfulTime"] = t
+				}
+			}
+			cmpStatus[name] = st
+			continue
+		}
+
 		replicas := env.replicas()
-		available, ready := deploymentReady(observed, dn, replicas)
-		add(out, dn, deployment(app, name, ns, env, image, c, envVars, replicas), ready)
+		available, ready := deploymentReady(observed, rn, replicas)
+		add(out, rn, deployment(app, name, ns, image, c, envVars, replicas), ready)
 		cmpStatus[name] = map[string]any{"ready": ready, "replicas": available}
 
 		if c.Port != 0 {
@@ -350,6 +428,9 @@ func Compose(app, ns string, env Environment, spec Spec, confirmed Confirmed, ob
 	status := map[string]any{"environment": env.Name, "services": svcStatus, "components": cmpStatus}
 	if len(retained) > 0 {
 		status["retainedServices"] = retained
+	}
+	if mig.status != nil {
+		status["migration"] = mig.status
 	}
 	if len(routes) > 0 {
 		rn := resource.Name("route")
@@ -551,13 +632,14 @@ func orDefault(v, d string) string {
 	return v
 }
 
-func deployment(app, name, ns string, env Environment, image string, c Component, envVars []any, replicas int64) map[string]any {
-	container := map[string]any{
+// container runs one of the app's images, under Pod Security restricted.
+func container(name, image string, command []string, res Resources, envVars []any) map[string]any {
+	c := map[string]any{
 		"name":  name,
 		"image": image,
 		"resources": map[string]any{
-			"requests": map[string]any{"cpu": orDefault(c.Resources.CPU, "50m"), "memory": orDefault(c.Resources.Memory, "64Mi")},
-			"limits":   map[string]any{"memory": orDefault(c.Resources.MemoryLimit, "256Mi")},
+			"requests": map[string]any{"cpu": orDefault(res.CPU, "50m"), "memory": orDefault(res.Memory, "64Mi")},
+			"limits":   map[string]any{"memory": orDefault(res.MemoryLimit, "256Mi")},
 		},
 		// Pod Security restricted, which prod enforces: the same in every
 		// environment, so that what runs in staging runs in prod.
@@ -568,13 +650,36 @@ func deployment(app, name, ns string, env Environment, image string, c Component
 			"seccompProfile":           map[string]any{"type": "RuntimeDefault"},
 		},
 	}
-	if len(envVars) > 0 {
-		container["env"] = envVars
+	if len(command) > 0 {
+		cmd := make([]any, len(command))
+		for i, a := range command {
+			cmd[i] = a
+		}
+		c["command"] = cmd
 	}
+	if len(envVars) > 0 {
+		c["env"] = envVars
+	}
+	return c
+}
+
+func podTemplate(labels map[string]any, c map[string]any, restartPolicy string) map[string]any {
+	spec := map[string]any{
+		"containers":                   []any{c},
+		"automountServiceAccountToken": false,
+	}
+	if restartPolicy != "" {
+		spec["restartPolicy"] = restartPolicy
+	}
+	return map[string]any{"metadata": map[string]any{"labels": labels}, "spec": spec}
+}
+
+func deployment(app, name, ns, image string, c Component, envVars []any, replicas int64) map[string]any {
+	ctr := container(name, image, c.Command, c.Resources, envVars)
 	if c.Port != 0 {
-		container["ports"] = []any{map[string]any{"name": "http", "containerPort": c.Port}}
-		container["readinessProbe"] = map[string]any{"httpGet": map[string]any{"path": "/readyz", "port": "http"}}
-		container["livenessProbe"] = map[string]any{"httpGet": map[string]any{"path": "/healthz", "port": "http"}}
+		ctr["ports"] = []any{map[string]any{"name": "http", "containerPort": c.Port}}
+		ctr["readinessProbe"] = map[string]any{"httpGet": map[string]any{"path": "/readyz", "port": "http"}}
+		ctr["livenessProbe"] = map[string]any{"httpGet": map[string]any{"path": "/healthz", "port": "http"}}
 	}
 	return map[string]any{
 		"apiVersion": "apps/v1",
@@ -583,15 +688,128 @@ func deployment(app, name, ns string, env Environment, image string, c Component
 		"spec": map[string]any{
 			"replicas": replicas,
 			"selector": map[string]any{"matchLabels": selector(app, name)},
-			"template": map[string]any{
-				"metadata": map[string]any{"labels": meta("", "", app, name)["labels"]},
+			"template": podTemplate(meta("", "", app, name)["labels"].(map[string]any), ctr, ""),
+		},
+	}
+}
+
+// cronJob runs a scheduled component, in UTC, one run at a time.
+func cronJob(app, name, ns, image string, c Component, envVars []any) map[string]any {
+	labels := meta("", "", app, name)["labels"].(map[string]any)
+	return map[string]any{
+		"apiVersion": "batch/v1",
+		"kind":       "CronJob",
+		"metadata":   meta(app+"-"+name, ns, app, name),
+		"spec": map[string]any{
+			"schedule":                   c.Schedule,
+			"timeZone":                   "Etc/UTC",
+			"concurrencyPolicy":          "Forbid",
+			"successfulJobsHistoryLimit": int64(3),
+			"failedJobsHistoryLimit":     int64(3),
+			"jobTemplate": map[string]any{
+				"metadata": map[string]any{"labels": labels},
 				"spec": map[string]any{
-					"containers":                   []any{container},
-					"automountServiceAccountToken": false,
+					"backoffLimit": int64(2),
+					"template":     podTemplate(labels, container(name, image, c.Command, c.Resources, envVars), "Never"),
 				},
 			},
 		},
 	}
+}
+
+// migration is where the app's migration stands.
+type migration struct {
+	// done: the spec has no migration, or its current Job succeeded. Until
+	// then, components don't get new images.
+	done   bool
+	status map[string]any
+}
+
+// composeMigration composes the Job of the current version of spec.migrate:
+// its name ends with a hash of its pod template, so a new image, command or
+// env makes a new Job, and the previous one is deleted.
+func composeMigration(app, ns string, spec Spec, servicesReady map[string]bool, observed map[resource.Name]resource.ObservedComposed, out *Composed) (migration, error) {
+	m := spec.Migrate
+	if m == nil {
+		return migration{done: true}, nil
+	}
+	image, ok := spec.Images[m.Image]
+	if !ok {
+		return migration{}, errors.Errorf("migrate: image %q isn't in spec.images", m.Image)
+	}
+	envVars, uses, err := resolveEnv(app, m.Env, spec.Services)
+	if err != nil {
+		return migration{}, errors.Wrap(err, "migrate")
+	}
+	labels := meta("", "", app, "")["labels"].(map[string]any)
+	labels[labelTask] = "migrate"
+	tpl := podTemplate(labels, container("migrate", image, m.Command, m.Resources, envVars), "Never")
+	b, err := json.Marshal(tpl)
+	if err != nil {
+		return migration{}, errors.Wrap(err, "migrate")
+	}
+	sum := sha256.Sum256(b)
+	hash := hex.EncodeToString(sum[:])[:10]
+	name := app + "-migrate-" + hash
+	// A Job's name is a label of its pods: at most 63 characters.
+	if len(name) > 63 {
+		return migration{}, errors.Errorf("migrate: the Job's name, %s, is %d characters long, at most 63: shorten the App's name", name, len(name))
+	}
+	rn := resource.Name("migrate-" + hash)
+	_, exists := observed[rn]
+
+	var missing []string
+	for _, s := range uses {
+		if !servicesReady[s] {
+			missing = append(missing, s)
+		}
+	}
+	if len(missing) > 0 && !exists {
+		out.Waiting = append(out.Waiting, fmt.Sprintf("the migration waits for the services %s", strings.Join(missing, ", ")))
+		return migration{status: map[string]any{"job": name, "state": "Waiting"}}, nil
+	}
+
+	state := "Running"
+	switch {
+	case conditionTrue(observed, rn, "Complete"):
+		state = "Succeeded"
+	case conditionTrue(observed, rn, "Failed"):
+		state = "Failed"
+		out.Warnings = append(out.Warnings, fmt.Sprintf(
+			"the migration Job %s failed: the components keep their current images. Push a fixed version, or delete the Job to run it again", name))
+	default:
+		out.Waiting = append(out.Waiting, fmt.Sprintf("the migration Job %s is running", name))
+		out.Poll = true
+	}
+	add(out, rn, map[string]any{
+		"apiVersion": "batch/v1",
+		"kind":       "Job",
+		"metadata":   map[string]any{"name": name, "namespace": ns, "labels": labels},
+		"spec": map[string]any{
+			"backoffLimit":          int64(2),
+			"activeDeadlineSeconds": int64(900),
+			"template":              tpl,
+		},
+	}, state == "Succeeded")
+	return migration{done: state == "Succeeded", status: map[string]any{"job": name, "state": state}}, nil
+}
+
+// runningImage is the image a deployed component runs.
+func runningImage(o resource.ObservedComposed, scheduled bool) string {
+	if o.Resource == nil {
+		return ""
+	}
+	path := []string{"spec", "template", "spec", "containers"}
+	if scheduled {
+		path = []string{"spec", "jobTemplate", "spec", "template", "spec", "containers"}
+	}
+	cs, _, _ := unstructured.NestedSlice(o.Resource.Object, path...)
+	if len(cs) == 0 {
+		return ""
+	}
+	c, _ := cs[0].(map[string]any)
+	img, _ := c["image"].(string)
+	return img
 }
 
 func kubeService(app, name, ns string, port int64) map[string]any {

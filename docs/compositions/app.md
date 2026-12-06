@@ -10,19 +10,30 @@ metadata:
   namespace: demo-team-staging          # <tenant>-<environment>
 spec:
   images:                               # written by the app's CI, by digest
-    hello: ghcr.io/idplatformkit/hello@sha256:023ab063...
+    hello: ghcr.io/idplatformkit/hello@sha256:15abb83b...
   services:
     db: { type: postgres }
   components:
-    web:
+    web:                                # a Deployment, published over HTTPS
       image: hello
       port: 8080
       env:
         DATABASE_URL: ${services.db.url}
       expose: { path: / }
+    cleanup:                            # a CronJob
+      image: hello
+      command: [/hello, cleanup]
+      schedule: "0 3 * * *"
+      env:
+        DATABASE_URL: ${services.db.url}
+  migrate:                              # a Job, before a new version rolls out
+    image: hello
+    command: [/hello, migrate]
+    env:
+      DATABASE_URL: ${services.db.url}
 ```
 
-This is a **first prototype**: one kind of component (a Deployment, exposed over HTTP or not) and one kind of service (`postgres`). The format already has `components` and `services` as maps, so the other shapes of #24 (workers, scheduled tasks, migrations, gRPC, more services) can be added without breaking it.
+This is a **prototype**: three shapes of components (a process exposed over HTTP, a process without a port, such as a worker, and a scheduled task), a migration, and one kind of service (`postgres`). `components` and `services` are maps, so the other shapes of #24 (gRPC, more services) can be added without breaking the format.
 
 ## What it composes
 
@@ -30,6 +41,8 @@ This is a **first prototype**: one kind of component (a Deployment, exposed over
 |---|---|---|---|
 | each service | `PostgresDatabase` | `<app>-<service>` | Its connection details in the Secret `<app>-<service>-conn`. The platform API, not its managed resources: the `PostgresDatabase` composition still decides how a database is provided. `deletionPolicy: Retain` unless the service's deletion is confirmed (see [Protecting the data](#protecting-the-data)) |
 | each component | `Deployment` | `<app>-<component>` | Created once the services it uses are `Ready` (see below) |
+| each component with a `schedule` | `CronJob`, instead of the `Deployment` | `<app>-<component>` | See [Workers, scheduled tasks and migrations](#workers-scheduled-tasks-and-migrations) |
+| `migrate` | `Job` | `<app>-migrate-<hash>` | Must succeed before the components get new images |
 | each component with a `port` | `Service` | `<app>-<component>` | Probes on `/healthz` (liveness) and `/readyz` (readiness) |
 | each component with `expose` | `NetworkPolicy` | `<app>-<component>-from-gateway` | The tenant's namespaces only accept traffic from their own pods: this lets the Gateway's proxy in, on that port only |
 | the exposed components | `HTTPRoute` | `<app>` | On the platform Gateway, `https://<app>-<namespace>.127.0.0.1.nip.io`, one rule per component's `path` |
@@ -79,6 +92,7 @@ A component is created only once every service it uses is `Ready`, so that its p
 
 - a `PostgresDatabase` when its `Ready` condition is `True`;
 - a `Deployment` when all its replicas are updated and available, for its current generation;
+- a `CronJob` once it exists; the migration's `Job` when it succeeded;
 - an `HTTPRoute` when the Gateway accepted it;
 - the other objects once they exist.
 
@@ -92,7 +106,29 @@ status:
     db: { ready: true, secret: hello-db-conn }
   components:
     web: { ready: true, replicas: 1 }
+    cleanup: { ready: true, schedule: "0 3 * * *", lastSuccessfulTime: "2026-12-06T09:57:59Z" }
+  migration: { job: hello-migrate-7b977d75ae, state: Succeeded }   # Waiting, Running, Succeeded or Failed
 ```
+
+### Workers, scheduled tasks and migrations
+
+**`command`** replaces the image's entrypoint: one image can hold the API, the worker and the tasks, as `hello` does (`/hello`, `/hello cleanup`, `/hello migrate`).
+
+**A worker** is a component without a `port`: a `Deployment` with no `Service`, route or probes, with the same replicas and disruption budget in prod as any component. Scaling it on the length of a queue (KEDA) comes with the queue services ([#58](https://github.com/idPlatformKit/Orchestrator/issues/58)).
+
+**A scheduled task** is a component with a `schedule`, in cron syntax: a `CronJob` instead of a `Deployment`.
+- Schedules are in UTC (`timeZone: Etc/UTC`), whatever the node's time zone.
+- A run doesn't start while the previous one is running (`concurrencyPolicy: Forbid`), and a failed run is retried twice. The last 3 successful and 3 failed runs are kept, for their logs.
+- It has no `port` or `expose` (the `App` is refused otherwise), and its name, `<app>-<component>`, is at most 52 characters: the CronJob controller appends a timestamp to name its Jobs.
+- To run it now: `kubectl create job <name> --from=cronjob/<app>-<component>`.
+
+**The migration**, `spec.migrate`, runs before a new version of the components rolls out, for example a schema change the new code needs.
+- It's a `Job` named `<app>-migrate-<hash>`, the hash of its pod template: a new image, command or env makes a new `Job`, and the previous one is deleted. The same spec doesn't run it again.
+- Until it succeeds, deployed components keep the image they run, and components that aren't deployed yet wait. The function reads the image from the observed `Deployment` or `CronJob`. Everything else in their spec applies right away: only the image waits.
+- If it fails (3 attempts, at most 15 minutes), the `App` isn't `Ready`, its status says `Failed`, and a warning event says what to do: push a fixed version, or delete the `Job` to run it again. The current version keeps serving.
+- It waits for the services it uses, like a component.
+- **It must work with the version still running**, which serves during and after it, until the rollout ends: add a column, then stop using the old one in a later version (expand, then contract), rather than renaming it in one step.
+- Crossplane doesn't call the function again when a `Job` finishes. While a migration runs, the function asks to be called every 10 seconds (its response's TTL), instead of the default minute.
 
 ## Protecting the data
 
@@ -182,10 +218,13 @@ The `App` composition is one step, `function-app`, a composition function writte
 ```sh
 make try-tenant        # the demo-team tenant, staging and prod
 make try-app           # hello in staging, then the same image in prod
+make try-app-migrate   # the scheduled task, a failed migration, then a fixed one
 make try-app-protection   # removing a service, deleting the App, deleting the tenant
 ```
 
 `make try-app` deploys `examples/app/app.yaml` in `demo-team-staging`, waits for `Ready`, and calls the app over HTTPS through the Gateway: it must answer with its own database. It then promotes it to `demo-team-prod` with the same image digest and checks prod's rules.
+
+`make try-app-migrate` runs the `cleanup` CronJob once, then changes the image while making the migration fail (`MIGRATE_FAIL=true`, which `hello migrate` reads): `web` must keep its image and keep answering. It then fixes the migration, and `web` must roll the new image out. The new image is another reference to the same code: the image's manifest for the node's architecture, instead of its multi-arch index. Its `GET /` counts visits in a table that only the migration creates.
 
 `kubectl get app` lists Argo CD's Applications (their short name is `app`): use the full name, `kubectl get apps.platform.idplatformkit.io -A`.
 
@@ -216,6 +255,16 @@ On kind, with the GitOps flow tracking the branch and the function installed fro
   Policy prod-images-by-digest failed: In prod, images are pinned by digest (image@sha256:...), the one promoted from staging (not pinned: web)
   ```
 
+Migrations and scheduled tasks (`make try-app` then `make try-app-migrate`, function `sha-bde3f85`):
+
+- First deployment: the migration's `Job` completed at 22:43:40, and the `web` `Deployment` was created in the same second, not before. Its first `GET /` counted a visit: the table was there.
+- A new image whose migration fails: the `Job` failed after its 3 attempts (35 seconds, Kubernetes' backoff between pods), the `App` said `Failed` within the same second, and `web` kept the previous image and kept answering. Once fixed, the new `Job` succeeded in 3 seconds and `web` rolled the new image out.
+- The `cleanup` CronJob ran on its own, at 03:00 UTC. While Docker was stuck, a night was missed: the controller ran it as soon as the cluster was back (the run named after 03:00 was created at 09:57).
+
+**First attempt: the end of a migration was seen a minute late.** In one run, the failed `Job` reached its backoff limit at one point and the `App` reported it 60 seconds later: Crossplane only called the function again at its next periodic reconcile. Hence the 10-second TTL while a migration runs; with it, the `App` reported the failure in the same second.
+
+**First attempt: the test read the previous status.** Right after a change to the `App`, its status still showed the previous `Job`, `Succeeded`, until Crossplane reconciled it: the first version of `try-app-migrate` went on too early. It now waits for the status to name a new `Job`.
+
 **First attempt: a Deployment never became ready.** The pods were `Running` and the `Deployment` `1/1`, but the `App` stayed at `Unready resources: deployment-web`, with `replicas: 0`. Observed resources reach a function as protobuf `Struct`s, whose numbers are `float64`: `unstructured.NestedInt64` found no `int64` and returned 0. The unit tests passed because they built the observed objects with `int64`. Rendering the real observed `Deployment` with `crossplane render` showed it. The function now reads both types, and the test uses `float64`, as Crossplane sends them.
 
 **The image's user must be numeric.** The first `hello` image ended with distroless's `USER nonroot:nonroot`. With `runAsNonRoot: true`, the kubelet refused to start it: `container has runAsNonRoot and image has non-numeric user (nonroot), cannot verify user is non-root`. It's `USER 65532:65532` now.
@@ -233,7 +282,9 @@ On kind, with the GitOps flow tracking the branch and the function installed fro
 - **Retained databases aren't cleaned up**: after a tenant is removed on purpose, its databases stay on the server until a person drops them. Nothing lists them yet.
 - Confirming a service in the annotation while its namespace is being deleted falls back into [#14](https://github.com/idPlatformKit/Orchestrator/issues/14): `Delete` makes the database's object connect to Postgres, which it can't do from a terminating namespace. Confirm and delete `App`s before their tenant.
 - The annotation is on the `App` in the instances repository: whoever can merge there can confirm. There's no separate approval for deleting data yet ([#31](https://github.com/idPlatformKit/Orchestrator/issues/31) is about governance of that repository).
-- One kind of component (Deployment) and one kind of service (`postgres`). Not yet: workers scaled on queues, scheduled tasks (`CronJob`), the `migrate` Job, gRPC routes, `calls`, OpenBao secrets in `env`, sidecars.
+- One kind of service (`postgres`). Not yet: workers scaled on queues (KEDA, with #58), gRPC routes, `calls`, OpenBao secrets in `env`, sidecars.
+- A worker has no probes: a worker that hangs without exiting isn't restarted. An exec or HTTP health check for workers is to come.
+- Only the components' images wait for the migration: a change to their env or command in the same version applies right away.
 - Hostnames are `<app>-<namespace>`, one DNS label under the Gateway's wildcard certificate, at most 63 characters: the `App` is refused when it's longer.
 - The Gateway accepts routes from every namespace ([gateway.md](../gateway.md#limits)): a tenant could publish a route for another app's hostname.
 - One skeleton (Go), one image per app. The deployer GitHub App and public packages are set up once per org, by hand.

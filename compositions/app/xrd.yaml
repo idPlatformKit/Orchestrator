@@ -63,8 +63,9 @@ spec:
                 components:
                   type: object
                   description: >-
-                    The processes of the app, by name. Each one runs as a
-                    Deployment from one of the app's images.
+                    The processes of the app, by name. Each one runs from
+                    one of the app's images: as a Deployment, or as a
+                    CronJob when it has a schedule.
                   minProperties: 1
                   maxProperties: 10
                   additionalProperties:
@@ -73,6 +74,21 @@ spec:
                       image:
                         type: string
                         description: The name of one of spec.images.
+                      command:
+                        type: array
+                        description: >-
+                          Replaces the image's entrypoint, for example to run
+                          another binary or subcommand of the same image.
+                        items:
+                          type: string
+                      schedule:
+                        type: string
+                        description: >-
+                          Run the component on a schedule, in cron syntax and
+                          UTC (for example "0 2 * * *"), as a CronJob: each
+                          run must exit, a run doesn't start while the
+                          previous one is running, and a failed run is retried
+                          twice. No port or expose then.
                       port:
                         type: integer
                         description: >-
@@ -120,6 +136,40 @@ spec:
                             description: Memory limit.
                     required:
                       - image
+                migrate:
+                  type: object
+                  description: >-
+                    A task that runs, as a Job, before a new version of the
+                    components rolls out: a new image, command or env runs it
+                    again. Until it succeeds, deployed components keep the
+                    image they run, and new ones wait. It must work with the
+                    version still running (expand, then contract).
+                  properties:
+                    image:
+                      type: string
+                      description: The name of one of spec.images.
+                    command:
+                      type: array
+                      items:
+                        type: string
+                    env:
+                      type: object
+                      description: >-
+                        Environment variables, with references to service
+                        outputs like the components'.
+                      additionalProperties:
+                        type: string
+                    resources:
+                      type: object
+                      properties:
+                        cpu:
+                          type: string
+                        memory:
+                          type: string
+                        memoryLimit:
+                          type: string
+                  required:
+                    - image
               required:
                 - images
                 - components
@@ -166,3 +216,17 @@ spec:
                         type: boolean
                       replicas:
                         type: integer
+                      schedule:
+                        type: string
+                      lastSuccessfulTime:
+                        type: string
+                        description: The end of the last successful run of a scheduled component.
+                migration:
+                  type: object
+                  description: The Job of the current version of spec.migrate.
+                  properties:
+                    job:
+                      type: string
+                    state:
+                      type: string
+                      description: Waiting (for its services), Running, Succeeded or Failed.

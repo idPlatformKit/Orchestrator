@@ -69,6 +69,9 @@ jobs:
       - name: App composition (hello, staging then prod)
         run: make try-app
 
+      - name: App scheduled task and migration (a failed one keeps the running image)
+        run: make try-app-migrate
+
       - name: App data protection (removed service, App deletion, tenant deletion)
         run: make try-app-protection
 
@@ -127,6 +130,9 @@ jobs:
 
       - name: App composition (hello, staging then prod)
         run: make try-app
+
+      - name: App scheduled task and migration (a failed one keeps the running image)
+        run: make try-app-migrate
 
       - name: App data protection (removed service, App deletion, tenant deletion)
         run: make try-app-protection

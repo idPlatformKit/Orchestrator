@@ -54,7 +54,7 @@ GITOPS_REVISION ?= main
 	external-secrets-install external-secrets-uninstall \
 	local-ca local-ca-secret local-ca-trust local-ca-untrust \
 	cert-manager-install envoy-gateway-install gateway-apply try-gateway try-ci-identity \
-	function-app-test render-app try-app try-app-protection
+	function-app-test render-app try-app try-app-migrate try-app-protection
 
 # --- Guided install (see docs/install.md) ---
 
@@ -544,6 +544,11 @@ render-app:
 
 try-app:
 	./scripts/try-app.sh
+
+# After try-app, in staging: the scheduled component runs, a failed migration
+# keeps the running image, a fixed one rolls the new image out.
+try-app-migrate:
+	./scripts/try-app-migrate.sh
 
 # After try-app: a removed service is kept until confirmed, and the App can't
 # be deleted until its services are. Deletes hello in staging at the end.

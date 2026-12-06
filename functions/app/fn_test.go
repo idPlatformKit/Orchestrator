@@ -437,3 +437,200 @@ func TestRetainedServices(t *testing.T) {
 		}
 	})
 }
+
+func TestScheduledComponents(t *testing.T) {
+	prod := Environment{Name: "prod", Tenant: "shop"}
+	s := spec()
+	s.Components["export"] = Component{Image: "api", Command: []string{"/app", "export"}, Schedule: "0 2 * * *",
+		Env: map[string]string{"DATABASE_URL": "${services.db.url}"}}
+
+	c, err := Compose("orders", "shop-prod", prod, s, Confirmed{}, observed(readyDB()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A CronJob, with no Service, route, replicas or disruption budget.
+	for _, n := range []string{"deployment-export", "service-export", "pdb-export", "networkpolicy-export"} {
+		if _, ok := c.Resources[resource.Name(n)]; ok {
+			t.Errorf("%s shouldn't be composed for a scheduled component", n)
+		}
+	}
+	cj, ok := c.Resources["cronjob-export"]
+	if !ok {
+		t.Fatal("no cronjob-export")
+	}
+	o := cj.Resource.Object
+	if v, _, _ := unstructured.NestedString(o, "spec", "schedule"); v != "0 2 * * *" {
+		t.Errorf("schedule: %q", v)
+	}
+	if v, _, _ := unstructured.NestedString(o, "spec", "concurrencyPolicy"); v != "Forbid" {
+		t.Errorf("concurrencyPolicy: %q", v)
+	}
+	pod, _, _ := unstructured.NestedMap(o, "spec", "jobTemplate", "spec", "template", "spec")
+	if pod["restartPolicy"] != "Never" {
+		t.Errorf("restartPolicy: %v", pod["restartPolicy"])
+	}
+	ctr := pod["containers"].([]any)[0].(map[string]any)
+	if diff := cmp.Diff([]any{"/app", "export"}, ctr["command"]); diff != "" {
+		t.Errorf("command (-want +got):\n%s", diff)
+	}
+	if _, ok := ctr["readinessProbe"]; ok {
+		t.Error("a scheduled component has no probes")
+	}
+
+	for name, cmp := range map[string]Component{
+		"WithAPort":   {Image: "api", Schedule: "@daily", Port: 8080},
+		"WithExpose":  {Image: "api", Schedule: "@daily", Expose: &Expose{Path: "/"}},
+		"NameTooLong": {Image: "api", Schedule: "@daily"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := spec()
+			key := "job"
+			if name == "NameTooLong" {
+				key = strings.Repeat("j", 50)
+			}
+			s.Components[key] = cmp
+			if _, err := Compose("orders", "shop-prod", prod, s, Confirmed{}, observed(readyDB())); err == nil {
+				t.Error("want an error")
+			}
+		})
+	}
+}
+
+func TestCommand(t *testing.T) {
+	s := spec()
+	s.Components["worker"] = Component{Image: "api", Command: []string{"/app", "worker"}}
+	c, err := Compose("orders", "shop-staging", Environment{Name: "staging"}, s, Confirmed{}, observed(readyDB()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, _, _ := unstructured.NestedSlice(c.Resources["deployment-worker"].Resource.Object, "spec", "template", "spec", "containers")
+	if diff := cmp.Diff([]any{"/app", "worker"}, cs[0].(map[string]any)["command"]); diff != "" {
+		t.Errorf("command (-want +got):\n%s", diff)
+	}
+}
+
+func TestMigration(t *testing.T) {
+	staging := Environment{Name: "staging", Tenant: "shop"}
+	const v1, v2 = "registry.example/api@sha256:v1", "registry.example/api@sha256:v2"
+	withMigrate := func(image string) Spec {
+		s := spec()
+		s.Images["api"] = image
+		s.Migrate = &Migrate{Image: "api", Command: []string{"/app", "migrate"}, Env: map[string]string{"DATABASE_URL": "${services.db.url}"}}
+		return s
+	}
+	jobOf := func(c *Composed) (resource.Name, *resource.DesiredComposed) {
+		for n, r := range c.Resources {
+			if strings.HasPrefix(string(n), "migrate-") {
+				return n, r
+			}
+		}
+		return "", nil
+	}
+	image := func(c *Composed, name resource.Name) string {
+		cs, _, _ := unstructured.NestedSlice(c.Resources[name].Resource.Object, "spec", "template", "spec", "containers")
+		return cs[0].(map[string]any)["image"].(string)
+	}
+	jobDone := func(cond string) map[string]any {
+		return map[string]any{"status": map[string]any{"conditions": []any{map[string]any{"type": cond, "status": "True"}}}}
+	}
+
+	t.Run("TheFirstVersionWaitsForItsMigration", func(t *testing.T) {
+		c, err := Compose("orders", "shop-staging", staging, withMigrate(v1), Confirmed{}, observed(readyDB()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, job := jobOf(c)
+		if job == nil {
+			t.Fatal("no migration Job")
+		}
+		if _, ok := c.Resources["deployment-api"]; ok {
+			t.Error("deployment-api was composed before the migration succeeded")
+		}
+		if got := job.Resource.GetName(); got != "orders-"+string(n) {
+			t.Errorf("Job name %q, resource %q", got, n)
+		}
+		l := job.Resource.GetLabels()
+		if l[labelTask] != "migrate" || l[labelComponent] != "" {
+			t.Errorf("labels %v: the Job's pods must not match a component's selector", l)
+		}
+		if st := c.Status["migration"].(map[string]any)["state"]; st != "Running" {
+			t.Errorf("state %v", st)
+		}
+		if !c.Poll {
+			t.Error("a running migration must poll: Crossplane isn't called again when the Job finishes")
+		}
+	})
+
+	t.Run("ComponentsGetTheNewImageOnceItSucceeded", func(t *testing.T) {
+		c, _ := Compose("orders", "shop-staging", staging, withMigrate(v1), Confirmed{}, observed(readyDB()))
+		n, _ := jobOf(c)
+		o := readyDB()
+		o[n] = jobDone("Complete")
+		c, err := Compose("orders", "shop-staging", staging, withMigrate(v1), Confirmed{}, observed(o))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := image(c, "deployment-api"); got != v1 {
+			t.Errorf("image %q", got)
+		}
+		if c.Resources[n].Ready != resource.ReadyTrue {
+			t.Error("a succeeded Job is ready")
+		}
+		if c.Poll {
+			t.Error("nothing to poll for once the migration succeeded")
+		}
+	})
+
+	// v1 runs; v2 arrives with a new migration.
+	running := func(job resource.Name, cond string) map[resource.Name]resource.ObservedComposed {
+		o := readyDB()
+		o["deployment-api"] = map[string]any{"spec": map[string]any{"template": map[string]any{"spec": map[string]any{
+			"containers": []any{map[string]any{"image": v1}}}}}}
+		if cond != "" {
+			o[job] = jobDone(cond)
+		}
+		return observed(o)
+	}
+	c1, _ := Compose("orders", "shop-staging", staging, withMigrate(v1), Confirmed{}, observed(readyDB()))
+	n1, _ := jobOf(c1)
+	c2, _ := Compose("orders", "shop-staging", staging, withMigrate(v2), Confirmed{}, observed(readyDB()))
+	n2, _ := jobOf(c2)
+	if n1 == n2 {
+		t.Fatal("a new image must make a new Job")
+	}
+
+	t.Run("TheCurrentVersionRunsUntilTheNewMigrationSucceeds", func(t *testing.T) {
+		for _, cond := range []string{"", "Failed"} {
+			c, err := Compose("orders", "shop-staging", staging, withMigrate(v2), Confirmed{}, running(n2, cond))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := image(c, "deployment-api"); got != v1 {
+				t.Errorf("job %q: image %q, want the current one", cond, got)
+			}
+			if _, ok := c.Resources[n1]; ok {
+				t.Errorf("job %q: the previous version's Job is still composed", cond)
+			}
+			if cond == "Failed" && (len(c.Warnings) != 1 || !strings.Contains(c.Warnings[0], "failed")) {
+				t.Errorf("warnings: %v", c.Warnings)
+			}
+		}
+		c, err := Compose("orders", "shop-staging", staging, withMigrate(v2), Confirmed{}, running(n2, "Complete"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := image(c, "deployment-api"); got != v2 {
+			t.Errorf("image %q, want the new one", got)
+		}
+	})
+
+	t.Run("ItWaitsForItsServices", func(t *testing.T) {
+		c, err := Compose("orders", "shop-staging", staging, withMigrate(v1), Confirmed{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, job := jobOf(c); job != nil {
+			t.Error("the Job was composed before its database was ready")
+		}
+	})
+}
