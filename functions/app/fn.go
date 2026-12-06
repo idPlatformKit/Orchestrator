@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -18,6 +17,7 @@ import (
 	"github.com/crossplane/function-sdk-go/resource"
 	"github.com/crossplane/function-sdk-go/resource/composed"
 	"github.com/crossplane/function-sdk-go/response"
+	"github.com/idPlatformKit/Orchestrator/functions/app/appspec"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -171,52 +171,16 @@ func (e Environment) replicas() int64 {
 	return 1
 }
 
-// Spec is the App's spec: the app's app.yaml, plus the images its CI built.
-type Spec struct {
-	Images     map[string]string    `json:"images"`
-	Services   map[string]Service   `json:"services"`
-	Components map[string]Component `json:"components"`
-	Migrate    *Migrate             `json:"migrate"`
-}
-
-// Service is a service an app uses.
-type Service struct {
-	Type string `json:"type"`
-}
-
-// Component is a process of an app: a Deployment, or a CronJob when it has
-// a schedule.
-type Component struct {
-	Image     string            `json:"image"`
-	Command   []string          `json:"command"`
-	Port      int64             `json:"port"`
-	Schedule  string            `json:"schedule"`
-	Env       map[string]string `json:"env"`
-	Expose    *Expose           `json:"expose"`
-	Resources Resources         `json:"resources"`
-}
-
-// Migrate is the task that runs, and must succeed, before a new version of
-// the app's components rolls out.
-type Migrate struct {
-	Image     string            `json:"image"`
-	Command   []string          `json:"command"`
-	Env       map[string]string `json:"env"`
-	Resources Resources         `json:"resources"`
-}
-
-// Expose publishes a component on the Gateway.
-type Expose struct {
-	Protocol string `json:"protocol"`
-	Path     string `json:"path"`
-}
-
-// Resources of each replica of a component.
-type Resources struct {
-	CPU         string `json:"cpu"`
-	Memory      string `json:"memory"`
-	MemoryLimit string `json:"memoryLimit"`
-}
+// The App's spec, and its parts, are defined in appspec, shared with the
+// idpk CLI.
+type (
+	Spec      = appspec.Spec
+	Service   = appspec.Service
+	Component = appspec.Component
+	Migrate   = appspec.Migrate
+	Expose    = appspec.Expose
+	Resources = appspec.Resources
+)
 
 // Composed is what an App composes.
 type Composed struct {
@@ -451,8 +415,8 @@ func add(out *Composed, name resource.Name, obj map[string]any, ready bool) {
 	out.Resources[name] = &resource.DesiredComposed{Resource: cd, Ready: r}
 }
 
-// serviceKind is a type of service: the platform API that provides it, and
-// its outputs.
+// serviceKind is a type of service: the platform API that provides it. Its
+// outputs are in appspec.ServiceTypes.
 type serviceKind struct {
 	// compose the service; deleteData: deleting it drops its data,
 	// otherwise the data is kept.
@@ -460,10 +424,6 @@ type serviceKind struct {
 	// deletes reports whether deleting the observed service now drops its
 	// data, rather than keeping it.
 	deletes func(o resource.ObservedComposed) bool
-	// Outputs read from the connection Secret: output name → Secret key.
-	keys map[string]string
-	// Outputs built from the others: output name → template on them.
-	derived map[string]string
 }
 
 var serviceKinds = map[string]serviceKind{
@@ -490,122 +450,33 @@ var serviceKinds = map[string]serviceKind{
 			p, _, _ := unstructured.NestedSlice(o.Resource.Object, "status", "databaseManagementPolicies")
 			return len(p) == 1 && p[0] == "*"
 		},
-		keys: map[string]string{
-			"host": "host", "port": "port", "database": "dbname",
-			"username": "username", "password": "password",
-		},
-		// provider-sql generates alphanumeric passwords, and usernames and
-		// database names are <namespace>_<name>: safe in a URL as they are.
-		derived: map[string]string{
-			"url":     "postgres://${username}:${password}@${host}:${port}/${database}",
-			"jdbcUrl": "jdbc:postgresql://${host}:${port}/${database}",
-		},
 	},
 }
 
 func connSecret(app, service string) string { return app + "-" + service + "-conn" }
 
-var (
-	reference = regexp.MustCompile(`\$\{([^}]*)\}`)
-	output    = regexp.MustCompile(`\$\{([A-Za-z]+)\}`)
-	notEnvVar = regexp.MustCompile(`[^A-Z0-9_]`)
-)
-
-// resolveEnv turns a component's env into container env vars. A value that
-// is exactly one service output becomes a secretKeyRef. A value that mixes
-// outputs, or uses a derived one (url), reads each output into a helper
-// variable, IDPK_<SERVICE>_<OUTPUT>, and refers to it with Kubernetes'
-// $(VAR) expansion. It returns the env vars and the services used.
+// resolveEnv turns an env into container env vars: appspec.ResolveEnv, with
+// the keys of connection details read from the services' <app>-<service>-conn
+// Secrets. It returns the env vars and the services used.
 func resolveEnv(app string, env map[string]string, services map[string]Service) ([]any, []string, error) {
-	var helpers, vars []any
-	helperSeen := map[string]bool{}
-	used := map[string]bool{}
-
-	for _, name := range sortedKeys(env) {
-		value := env[name]
-		// Kubernetes expands $(VAR) in values: escape what the app wrote.
-		escaped := strings.ReplaceAll(value, "$(", "$$(")
-
-		var refErr error
-		type ref struct{ service, key string }
-		var refs []ref
-		expanded := reference.ReplaceAllStringFunc(escaped, func(m string) string {
-			path := strings.Split(reference.FindStringSubmatch(m)[1], ".")
-			if len(path) != 3 || path[0] != "services" {
-				refErr = errors.Errorf("env %s: %s isn't a reference to a service output, ${services.<name>.<output>}", name, m)
-				return m
-			}
-			s, ok := services[path[1]]
-			if !ok {
-				refErr = errors.Errorf("env %s: %s refers to service %q, which isn't in services", name, m, path[1])
-				return m
-			}
-			kind := serviceKinds[s.Type]
-			used[path[1]] = true
-			if tpl, ok := kind.derived[path[2]]; ok {
-				return output.ReplaceAllStringFunc(tpl, func(o string) string {
-					k := kind.keys[output.FindStringSubmatch(o)[1]]
-					refs = append(refs, ref{path[1], k})
-					return "$(" + helperName(path[1], k) + ")"
-				})
-			}
-			k, ok := kind.keys[path[2]]
-			if !ok {
-				refErr = errors.Errorf("env %s: %s: a %s service has no output %q (outputs: %s)", name, m, s.Type, path[2], strings.Join(outputs(kind), ", "))
-				return m
-			}
-			refs = append(refs, ref{path[1], k})
-			return "$(" + helperName(path[1], k) + ")"
-		})
-		if refErr != nil {
-			return nil, nil, refErr
-		}
-
-		// Exactly one plain output: read it directly.
-		if len(refs) == 1 && expanded == "$("+helperName(refs[0].service, refs[0].key)+")" {
-			vars = append(vars, secretEnv(name, connSecret(app, refs[0].service), refs[0].key))
+	vars, used, err := appspec.ResolveEnv(env, services)
+	if err != nil {
+		return nil, nil, err
+	}
+	out := make([]any, 0, len(vars))
+	for _, v := range vars {
+		if v.From != nil {
+			out = append(out, map[string]any{
+				"name": v.Name,
+				"valueFrom": map[string]any{
+					"secretKeyRef": map[string]any{"name": connSecret(app, v.From.Service), "key": v.From.Key},
+				},
+			})
 			continue
 		}
-		for _, r := range refs {
-			h := helperName(r.service, r.key)
-			if !helperSeen[h] {
-				helperSeen[h] = true
-				helpers = append(helpers, secretEnv(h, connSecret(app, r.service), r.key))
-			}
-		}
-		vars = append(vars, map[string]any{"name": name, "value": expanded})
+		out = append(out, map[string]any{"name": v.Name, "value": v.Value})
 	}
-
-	// Helpers come first: $(VAR) only expands variables defined before.
-	sort.Slice(helpers, func(i, j int) bool {
-		return helpers[i].(map[string]any)["name"].(string) < helpers[j].(map[string]any)["name"].(string)
-	})
-	return append(helpers, vars...), sortedKeys(used), nil
-}
-
-func helperName(service, key string) string {
-	return "IDPK_" + notEnvVar.ReplaceAllString(strings.ToUpper(service+"_"+key), "_")
-}
-
-func secretEnv(name, secret, key string) map[string]any {
-	return map[string]any{
-		"name": name,
-		"valueFrom": map[string]any{
-			"secretKeyRef": map[string]any{"name": secret, "key": key},
-		},
-	}
-}
-
-func outputs(k serviceKind) []string {
-	var o []string
-	for n := range k.keys {
-		o = append(o, n)
-	}
-	for n := range k.derived {
-		o = append(o, n)
-	}
-	sort.Strings(o)
-	return o
+	return out, used, nil
 }
 
 func meta(name, ns, app, component string) map[string]any {
