@@ -1,0 +1,8 @@
+apiVersion: v2
+name: argocd-route
+description: >-
+  https://argocd.<domain>: the Argo CD UI and API, behind the platform Gateway
+  (platform/gateway/). Here rather than in platform/ because Argo CD only
+  exists in the GitOps flow.
+type: application
+version: 0.1.0

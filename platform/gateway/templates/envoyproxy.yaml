@@ -3,9 +3,9 @@
 # the host's 80/443 by local/kind-config.yaml (extraPortMappings). The patch
 # merges on the Service ports by their `port` (the Gateway listener ports).
 #
-# The ClusterIP is fixed too: inside the cluster, every *.127.0.0.1.nip.io
-# name resolves to it (CoreDNS for pods, local/coredns.yaml; hostAliases for
-# the API server, local/kubeadm-patches/), so in-cluster callers reach the
+# The ClusterIP is fixed too: inside the cluster, every *.<domain> name
+# resolves to it (CoreDNS for pods, local/coredns.yaml; hostAliases for the
+# API server, local/kubeadm-patches/), so in-cluster callers reach the
 # platform's HTTPS hostnames through the same Gateway and certificate as the
 # browser. 10.96.0.80 is in the static band of the Service subnet set in
 # local/kind-config.yaml. A ClusterIP can't change: on an existing cluster,

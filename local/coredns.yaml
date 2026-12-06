@@ -1,8 +1,9 @@
 # CoreDNS configuration for the kind cluster: kind's default Corefile, plus a
-# template that answers every *.127.0.0.1.nip.io name with the platform
-# Gateway's fixed ClusterIP (platform/gateway/envoyproxy.yaml). Without it,
-# nip.io resolves these names to 127.0.0.1, the calling pod itself. Applied by
-# `make kind-up`, right after the cluster is created.
+# template that answers every *.<domain> name with the platform Gateway's
+# fixed ClusterIP (platform/gateway's envoyproxy). Without it, a local
+# domain (127.0.0.1.nip.io, localtest.me) resolves these names to 127.0.0.1,
+# the calling pod itself. Rendered with the installation's domain and applied
+# by `make kind-up`, right after the cluster is created.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -16,13 +17,13 @@ data:
            lameduck 5s
         }
         ready
-        template IN A 127.0.0.1.nip.io {
-           match "^(.+\.)?127\.0\.0\.1\.nip\.io\.$"
+        template IN A __IDPK_DOMAIN__ {
+           match "^(.+\.)?__IDPK_DOMAIN_RE__\.$"
            answer "{{ .Name }} 60 IN A 10.96.0.80"
            fallthrough
         }
-        template IN AAAA 127.0.0.1.nip.io {
-           match "^(.+\.)?127\.0\.0\.1\.nip\.io\.$"
+        template IN AAAA __IDPK_DOMAIN__ {
+           match "^(.+\.)?__IDPK_DOMAIN_RE__\.$"
            rcode NOERROR
            fallthrough
         }

@@ -2,7 +2,7 @@
 # Renders examples/app/app.yaml with the App function built from
 # functions/app, without a cluster: crossplane render against the function
 # running locally. ENV=prod renders it in a prod namespace; DB_READY=false
-# renders it before its database is ready. Needs Go and the crossplane CLI.
+# renders it before its database is ready; DOMAIN= with another domain. Needs Go and the crossplane CLI.
 set -euo pipefail
 
 env=${ENV:-staging}
@@ -20,5 +20,8 @@ observed=()
 if [ "${DB_READY:-true}" = true ]; then
   observed=(-o "$fn/testdata/observed-db-ready-$env.yaml")
 fi
+# The installation's EnvironmentConfig, as platform/installation/ renders it
+# (DOMAIN=... to try another domain), and the App's namespace.
+helm template installation platform/installation --set domain="${DOMAIN:-127.0.0.1.nip.io}" > "$tmp/installation.yaml"
 crossplane render "$tmp/app.yaml" compositions/app/composition.yaml "$fn/testdata/functions.yaml" \
-  -e "$fn/testdata/namespace-$env.yaml" "${observed[@]}" -r
+  -e "$fn/testdata/namespace-$env.yaml" -e "$tmp/installation.yaml" "${observed[@]}" -r

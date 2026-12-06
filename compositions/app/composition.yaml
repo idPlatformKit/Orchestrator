@@ -8,6 +8,21 @@ spec:
     kind: App
   mode: Pipeline
   pipeline:
+    # The installation's EnvironmentConfig (platform/installation/), into
+    # the context: its domain.
+    - step: installation
+      functionRef:
+        name: function-environment-configs
+      input:
+        apiVersion: environmentconfigs.fn.crossplane.io/v1beta1
+        kind: Input
+        spec:
+          environmentConfigs:
+            - type: Reference
+              ref:
+                name: idpk-installation
+          policy:
+            resolution: Required
     # One function composes everything and reports readiness itself: the
     # services, then the components once their services are ready. Its code
     # is in functions/app.

@@ -80,6 +80,10 @@ spec:
     repoURL: {{ .Values.repoURL }}
     targetRevision: {{ .Values.targetRevision }}
     path: platform/gateway
+    helm:
+      releaseName: gateway
+      valuesObject:
+        domain: {{ .Values.domain | quote }}
   destination:
     server: https://kubernetes.default.svc
   syncPolicy:
@@ -106,6 +110,10 @@ spec:
     repoURL: {{ .Values.repoURL }}
     targetRevision: {{ .Values.targetRevision }}
     path: bootstrap/argocd/route
+    helm:
+      releaseName: argocd-route
+      valuesObject:
+        domain: {{ .Values.domain | quote }}
   destination:
     server: https://kubernetes.default.svc
   syncPolicy:

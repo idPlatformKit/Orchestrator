@@ -24,6 +24,11 @@ github:
   org: ""
   instancesRepo: instances
 
+# The installation's domain: platform services at https://<name>.<domain>,
+# apps at https://<app>-<namespace>.<domain>. Set by the root Application
+# from .idpk.env (IDPK_DOMAIN). The default is the local profile's.
+domain: 127.0.0.1.nip.io
+
 # Where the claims (Tenant, PostgresDatabase, ...) live. Removing a claim
 # there deletes the resource: the instances Application prunes.
 # repoURL defaults to https://github.com/<github.org>/<github.instancesRepo>.git;

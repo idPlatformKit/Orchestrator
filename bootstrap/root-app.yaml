@@ -23,6 +23,7 @@ spec:
         github:
           org: __IDPK_GITHUB_ORG__
           instancesRepo: __IDPK_INSTANCES_REPO__
+        domain: __IDPK_DOMAIN__
         portal:
           imageTag: __PORTAL_IMAGE_TAG__
   destination:

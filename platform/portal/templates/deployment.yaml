@@ -28,7 +28,9 @@ spec:
               containerPort: 7007
           env:
             - name: PORTAL_BASE_URL
-              value: {{ .Values.baseUrl | quote }}
+              value: {{ printf "https://portal.%s" .Values.domain | quote }}
+            - name: IDPK_DOMAIN
+              value: {{ .Values.domain | quote }}
             - name: IDPK_GITHUB_ORG
               value: {{ .Values.github.org | quote }}
             - name: IDPK_INSTANCES_REPO

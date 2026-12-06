@@ -1,4 +1,4 @@
-# https://openbao.127.0.0.1.nip.io: the shared OpenBao server's API and UI.
+# https://openbao.<domain>: the shared OpenBao server's API and UI.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -10,7 +10,7 @@ spec:
       namespace: platform-gateway
       sectionName: https
   hostnames:
-    - openbao.127.0.0.1.nip.io
+    - openbao.{{ .Values.domain }}
   rules:
     - backendRefs:
         - name: openbao

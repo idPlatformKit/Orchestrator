@@ -13,6 +13,7 @@ resources:
   - function-go-templating.yaml
   - function-sequencer.yaml
   - function-app.yaml
+  - function-environment-configs.yaml
   - tenant-native-resources-rbac.yaml
   - app-native-resources-rbac.yaml
   - postgres-database-rbac.yaml

@@ -2,7 +2,11 @@
 # portal's OAuth App. Written by `make setup` (git-ignored, never committed).
 -include .idpk.env
 IDPK_INSTANCES_REPO ?= instances
-export IDPK_GITHUB_ORG IDPK_INSTANCES_REPO AUTH_GITHUB_CLIENT_ID AUTH_GITHUB_CLIENT_SECRET \
+# The installation's domain: every platform URL is https://<name>.<domain>,
+# and every app's https://<app>-<namespace>.<domain> (#71). The default, the
+# local profile's, resolves to 127.0.0.1 without any DNS setup.
+IDPK_DOMAIN ?= 127.0.0.1.nip.io
+export IDPK_GITHUB_ORG IDPK_INSTANCES_REPO IDPK_DOMAIN AUTH_GITHUB_CLIENT_ID AUTH_GITHUB_CLIENT_SECRET \
 	DEX_GITHUB_CLIENT_ID DEX_GITHUB_CLIENT_SECRET
 # The portal image (ghcr.io/idplatformkit/portal), built by idPlatformKit/portal.
 # Pinned like the charts: keep in sync with bootstrap/apps/values.yaml.
@@ -25,7 +29,7 @@ KYVERNO_CHART_VERSION ?= 3.9.2
 # outside the cluster so it survives `make local-down` (see local-ca below).
 LOCAL_CA_DIR ?= .local-ca
 LOCAL_CA_SECRET ?= idplatformkit-local-ca
-PLATFORM_DOMAIN ?= 127.0.0.1.nip.io
+PLATFORM_DOMAIN := $(IDPK_DOMAIN)
 
 POSTGRES_NAMESPACE ?= postgres-system
 POSTGRES_RELEASE ?= postgres-server
@@ -81,15 +85,17 @@ require-config:
 		exit 1; \
 	fi
 
-# The cluster, then CoreDNS answering every *.127.0.0.1.nip.io name with the
+# The cluster, then CoreDNS answering every *.<domain> name with the
 # platform Gateway's ClusterIP (local/coredns.yaml), so pods reach the
 # platform's HTTPS hostnames the way the browser does.
 kind-up: local-ca
 	scripts/render.sh local/authentication-config.yaml .idpk/apiserver/authentication-config.yaml
 	cp local/audit-policy.yaml .idpk/apiserver/audit-policy.yaml
+	scripts/render.sh local/kubeadm-patches/kube-apiserver0+strategic.yaml .idpk/kubeadm-patches/kube-apiserver0+strategic.yaml
 	sed 's|__ORCHESTRATOR_DIR__|$(CURDIR)|' local/kind-config.yaml | \
 		kind create cluster --name $(CLUSTER_NAME) --config -
-	kubectl apply -f local/coredns.yaml
+	scripts/render.sh local/coredns.yaml .idpk/coredns.yaml
+	kubectl apply -f .idpk/coredns.yaml
 	kubectl rollout restart deployment/coredns -n kube-system
 	kubectl rollout status deployment/coredns -n kube-system --timeout=120s
 
@@ -122,6 +128,7 @@ providers-apply:
 		-f providers/function-go-templating.yaml \
 		-f providers/function-sequencer.yaml \
 		-f providers/function-app.yaml \
+		-f providers/function-environment-configs.yaml \
 		-f providers/tenant-native-resources-rbac.yaml \
 		-f providers/app-native-resources-rbac.yaml \
 		-f providers/postgres-database-rbac.yaml \
@@ -262,7 +269,7 @@ local-ca:
 	fi
 
 # The CA key pair cert-manager's ClusterIssuer signs with
-# (platform/gateway/cluster-issuer.yaml). A bootstrap Secret, like the
+# (platform/gateway/templates/cluster-issuer.yaml). A bootstrap Secret, like the
 # Postgres and OpenBao ones: never in Git.
 local-ca-secret: local-ca
 	kubectl create namespace cert-manager --dry-run=client -o yaml | kubectl apply -f -
@@ -319,7 +326,7 @@ envoy-gateway-install:
 # its Deployment reports Ready.
 gateway-apply:
 	@for i in 1 2 3 4 5 6; do \
-		kubectl apply -k platform/gateway/ && break; \
+		helm template gateway platform/gateway --set domain=$(IDPK_DOMAIN) | kubectl apply -f - && break; \
 		[ $$i -eq 6 ] && exit 1; echo "Retrying in 10s..."; sleep 10; \
 	done
 	kubectl wait --for=condition=Ready --timeout=120s \
@@ -402,13 +409,20 @@ dex-secret: require-config
 dex-install: dex-secret
 	helm repo add dex https://charts.dexidp.io --force-update
 	helm repo update dex
+	@mkdir -p .idpk
+	# Dex's values that depend on the domain: the ones the dex Application
+	# gets, rendered from bootstrap/apps/files/dex-values.yaml.
+	helm template platform bootstrap/apps --set github.org=$(IDPK_GITHUB_ORG) --set domain=$(IDPK_DOMAIN) \
+		--show-only templates/sso.yaml | \
+		yq 'select(.metadata.name == "dex") | .spec.sources[0].helm.valuesObject' > .idpk/dex-values.yaml
 	helm upgrade --install dex dex/dex \
 		--namespace dex \
 		--version $(DEX_CHART_VERSION) \
 		--values platform/dex/values.yaml \
+		--values .idpk/dex-values.yaml \
 		--wait
 	kubectl apply -k platform/access/
-	kubectl apply -k platform/openbao-sso/
+	helm template openbao-sso platform/openbao-sso --set domain=$(IDPK_DOMAIN) | kubectl apply -f -
 
 # --- Non-human identities (see docs/access.md) ---
 
@@ -513,9 +527,11 @@ portal-install: portal-secret backstage-reader-apply
 		--set github.org=$(IDPK_GITHUB_ORG) \
 		--set github.instancesRepo=$(IDPK_INSTANCES_REPO) \
 		--set image.tag=$(PORTAL_IMAGE_TAG) \
+		--set domain=$(IDPK_DOMAIN) \
 		--wait --timeout 5m
 
 compositions-apply:
+	helm template installation platform/installation --set domain=$(IDPK_DOMAIN) | kubectl apply -f -
 	kubectl apply -k compositions/
 
 compositions-delete:
@@ -608,6 +624,7 @@ gitops-root-apply: require-config
 		-e 's|__IDPK_GITHUB_ORG__|$(IDPK_GITHUB_ORG)|' \
 		-e 's|__IDPK_INSTANCES_REPO__|$(IDPK_INSTANCES_REPO)|' \
 		-e 's|__PORTAL_IMAGE_TAG__|$(PORTAL_IMAGE_TAG)|' \
+		-e 's|__IDPK_DOMAIN__|$(IDPK_DOMAIN)|' \
 		bootstrap/root-app.yaml | kubectl apply -f -
 
 # Waits on the root app only: with the Application health check restored in

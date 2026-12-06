@@ -1,4 +1,4 @@
-# Dex chart values: the platform's OIDC issuer, at https://dex.127.0.0.1.nip.io.
+# Dex chart values: the platform's OIDC issuer, at https://dex.<domain>.
 # Users sign in with GitHub; their teams in the installation's org become
 # OIDC groups ("<org>:<team-slug>"), which kubectl, Argo CD and OpenBao use.
 #
@@ -17,54 +17,20 @@ envFrom:
       name: dex-secrets
 
 config:
-  issuer: https://dex.127.0.0.1.nip.io
+  # issuer, the connector and the static clients are in
+  # bootstrap/apps/files/dex-values.yaml, rendered with the installation's
+  # domain: Dex expands environment variables in its connectors' config, not
+  # in the issuer or the clients' redirect URIs.
   storage:
     type: memory
   oauth2:
     skipApprovalScreen: true
-  connectors:
-    - type: github
-      id: github
-      name: GitHub
-      config:
-        clientID: $GITHUB_CLIENT_ID
-        clientSecret: $GITHUB_CLIENT_SECRET
-        redirectURI: https://dex.127.0.0.1.nip.io/callback
-        # Only the installation's org: its teams, by slug, as groups.
-        orgs:
-          - name: $IDPK_GITHUB_ORG
-        teamNameField: slug
-        # The GitHub login, rather than an opaque ID, as the subject.
-        useLoginAsID: true
-  staticClients:
-    # kubectl, through kubelogin (`make kubeconfig-sso`): a public client,
-    # the token is obtained on the user's machine.
-    - id: kubernetes
-      name: kubectl
-      public: true
-      redirectURIs:
-        - http://localhost:8000
-        - http://localhost:18000
-    - id: argocd
-      name: Argo CD
-      secretEnv: ARGOCD_CLIENT_SECRET
-      redirectURIs:
-        - https://argocd.127.0.0.1.nip.io/auth/callback
-    # OpenBao's OIDC auth method (platform/openbao-sso/): the UI, and the
-    # CLI (`bao login -method=oidc`), which listens on localhost:8250.
-    - id: openbao
-      name: OpenBao
-      secretEnv: OPENBAO_CLIENT_SECRET
-      redirectURIs:
-        - https://openbao.127.0.0.1.nip.io/ui/vault/auth/oidc/oidc/callback
-        - http://localhost:8250/oidc/callback
 
-# TLS ends at the platform Gateway.
+# TLS ends at the platform Gateway. The hostname is in
+# bootstrap/apps/files/dex-values.yaml.
 httpRoute:
   enabled: true
   parentRefs:
     - name: platform
       namespace: platform-gateway
       sectionName: https
-  hostnames:
-    - dex.127.0.0.1.nip.io

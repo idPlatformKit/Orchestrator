@@ -1,0 +1,47 @@
+# Dex's values that depend on the installation's domain, on top of
+# platform/dex/values.yaml. Rendered by this chart for the dex Application,
+# and by `make dex-install` (helm template, then yq) for the local flow, so
+# both use this one file. Dex doesn't expand environment variables in its
+# issuer or in its clients' redirect URIs (checked with v2.46.1: a redirect
+# URI written $IDPK_DOMAIN stays literal), so they're rendered here.
+config:
+  issuer: https://dex.{{ .Values.domain }}
+  connectors:
+    - type: github
+      id: github
+      name: GitHub
+      config:
+        clientID: $GITHUB_CLIENT_ID
+        clientSecret: $GITHUB_CLIENT_SECRET
+        redirectURI: https://dex.{{ .Values.domain }}/callback
+        # Only the installation's org: its teams, by slug, as groups.
+        orgs:
+          - name: $IDPK_GITHUB_ORG
+        teamNameField: slug
+        # The GitHub login, rather than an opaque ID, as the subject.
+        useLoginAsID: true
+  staticClients:
+    # kubectl, through kubelogin (`make kubeconfig-sso`): a public client,
+    # the token is obtained on the user's machine.
+    - id: kubernetes
+      name: kubectl
+      public: true
+      redirectURIs:
+        - http://localhost:8000
+        - http://localhost:18000
+    - id: argocd
+      name: Argo CD
+      secretEnv: ARGOCD_CLIENT_SECRET
+      redirectURIs:
+        - https://argocd.{{ .Values.domain }}/auth/callback
+    # OpenBao's OIDC auth method (platform/openbao-sso/): the UI, and the
+    # CLI (`bao login -method=oidc`), which listens on localhost:8250.
+    - id: openbao
+      name: OpenBao
+      secretEnv: OPENBAO_CLIENT_SECRET
+      redirectURIs:
+        - https://openbao.{{ .Values.domain }}/ui/vault/auth/oidc/oidc/callback
+        - http://localhost:8250/oidc/callback
+httpRoute:
+  hostnames:
+    - dex.{{ .Values.domain }}

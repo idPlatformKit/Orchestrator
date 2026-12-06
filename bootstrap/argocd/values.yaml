@@ -14,7 +14,8 @@ configs:
     server.insecure: true
 
   cm:
-    url: https://argocd.127.0.0.1.nip.io
+    # url: in local/argocd-sso-values.yaml, rendered with the installation's
+    # domain.
     # No shared local admin: people sign in with GitHub through Dex
     # (local/argocd-sso-values.yaml), platform-admins being Argo CD admins.
     # In an emergency, break-glass is through kubectl (docs/access.md).

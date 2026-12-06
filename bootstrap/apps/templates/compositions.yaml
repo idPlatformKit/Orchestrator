@@ -25,3 +25,29 @@ spec:
         duration: 10s
         factor: 2
         maxDuration: 2m
+---
+# Wave 1, with the compositions: the installation's EnvironmentConfig, which
+# they read (platform/installation/). Its CRD comes with Crossplane.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: installation
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: default
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: {{ .Values.targetRevision }}
+    path: platform/installation
+    helm:
+      releaseName: installation
+      valuesObject:
+        domain: {{ .Values.domain | quote }}
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

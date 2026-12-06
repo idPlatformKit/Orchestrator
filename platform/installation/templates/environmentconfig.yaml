@@ -1,0 +1,9 @@
+# Read by function-app (an App's URL, https://<app>-<namespace>.<domain>) and
+# by the Tenant composition (OpenBao's sign-in callback), both through
+# function-environment-configs.
+apiVersion: apiextensions.crossplane.io/v1beta1
+kind: EnvironmentConfig
+metadata:
+  name: idpk-installation
+data:
+  domain: {{ required "domain is required" .Values.domain | quote }}

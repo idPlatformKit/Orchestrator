@@ -13,7 +13,7 @@ server:
     enabled: true
     devRootToken: root-local-dev
   # Sign-in through Dex (platform/openbao-sso/): OpenBao fetches Dex's
-  # discovery document at https://dex.127.0.0.1.nip.io and must trust the
+  # discovery document at https://dex.<domain> and must trust the
   # local CA. The idpk-local-ca ConfigMap (public certificate only) is created
   # by `make local-ca-secret`.
   extraEnvironmentVars:

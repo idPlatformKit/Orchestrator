@@ -9,3 +9,17 @@ status:
   conditions:
     - type: Ready
       status: "True"
+---
+# The migration of examples/app/app.yaml succeeded: the components are
+# rendered. Its name ends with the hash of its pod template.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: hello-migrate-7b977d75ae
+  namespace: demo-team-staging
+  annotations:
+    crossplane.io/composition-resource-name: migrate-7b977d75ae
+status:
+  conditions:
+    - type: Complete
+      status: "True"
