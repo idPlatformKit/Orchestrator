@@ -209,6 +209,7 @@ Found on the way:
 
 The `App` composition is one step, `function-app`, a composition function written in Go with [function-sdk-go](https://github.com/crossplane/function-sdk-go), in [`functions/app`](../../functions/app). Patch-and-transform and go-templating were set aside: resolving references, deciding the order and computing readiness per kind are code, and Go makes them testable.
 
+- **Shared with the CLI**: the spec's types and the resolution of `${services.<name>.<output>}` are in [`functions/app/appspec`](../../functions/app/appspec), which depends on the standard library only. [`idpk dev`](https://github.com/idPlatformKit/idpk) imports it to run an app locally: its services in containers, and the app with the same environment variables as in the cluster, given values the way the kubelet does (`appspec.Values`).
 - **Tests**: unit tests on the composition, the references and readiness (`make function-app-test`), and a render of the example without a cluster (`make render-app`, `ENV=prod`, `DB_READY=false`), with `crossplane render` against the function running locally.
 - **Package**: the `function-app` workflow tests it, builds a Crossplane package for amd64 and arm64, and publishes `ghcr.io/idplatformkit/function-app:sha-<commit>` on every push, from any branch, so a branch can be installed on kind before it's merged. Pushes to `main` also publish `:main`.
 - **Installed** by `providers/function-app.yaml`, pinned by commit like the portal's image. Changing the function means: push, wait for the workflow, then bump the tag there.
