@@ -6,4 +6,4 @@ kind: Function
 metadata:
   name: function-app
 spec:
-  package: ghcr.io/idplatformkit/function-app:sha-bde3f85
+  package: ghcr.io/idplatformkit/function-app:sha-ba9b28c
