@@ -43,6 +43,26 @@ flowchart LR
 - **Password never touches the Composition.** External Secrets Operator's `Password` generator creates it once (32 letters and digits, `refreshPolicy: CreatedOnce`) in the Secret `<name>-password`, which the `Role` reads through `passwordSecretRef`. `provider-sql` sets it on the role and writes it to the role's connection secret (`writeConnectionSecretToRef`); the Composition only reads `username`/`password` back out via `connectionDetails: [{type: FromConnectionSecretKey, ...}]` to fold them into the claim's own aggregated secret alongside `host`/`port`/`dbname`. Until #24, `provider-sql` generated the password itself; why that changed is [below](#an-adopted-role-lost-its-password).
 - **Crossplane v2 has no built-in XR connection-secret aggregation** (a v1 feature that was dropped). The `writeConnectionSecretToRef` block at the top of the Composition's pipeline input is what recreates it: it patches the XR's `spec.writeConnectionSecretToRef.name` into the function's own aggregation target.
 
+## The shared server
+
+The server is Bitnami's `postgresql` chart (`platform/postgres-server/values.yaml`), in dev mode: one replica, a fixed admin password. Since [#74](https://github.com/idPlatformKit/Orchestrator/issues/74):
+
+- **Its version is pinned by digest.** The chart's default image is `bitnami/postgresql:latest`: Bitnami publishes its free images under `latest` only. Each new cluster got whatever `latest` was that day, while the chart's version was pinned. The values pin the multi-arch digest, and name its version on a `# postgres-version:` line. `make try-postgres-server` checks the running server against that line, and [idpk](https://github.com/idPlatformKit/idpk)'s CI checks that its local image has the same major.
+- **Its data survives a restart of its pod.** Persistence was off: a restart lost every tenant database, `deletionPolicy: Retain` notwithstanding. It's a 2 Gi volume now, from kind's default StorageClass (local-path, on the node). `make try-postgres-server` deletes the pod and checks that a database came back with its data (11 seconds on kind).
+
+**Upgrading Postgres.** Take the digest of the new `latest` (`docker buildx imagetools inspect registry-1.docker.io/bitnami/postgresql:latest`), read its version (`docker run --rm --entrypoint postgres <image>@<digest> --version`), and update both lines in the values. A new minor restarts the server on the same volume. A new **major** doesn't start on the old data directory: dump everything first, as below, and change idpk's local image (`postgres:<major>`) in the same release.
+
+A pinned digest of `latest` can stop being pullable once Bitnami moves on, if its registry drops untagged images: then pin the newer one. CloudNativePG ([#37](https://github.com/idPlatformKit/Orchestrator/issues/37)), with the official images and their version tags, is the lasting fix.
+
+**Switching an existing cluster to the persistent server.** A StatefulSet's `volumeClaimTemplates` can't change: Argo CD's sync failed with `StatefulSet.apps "postgres-server-postgresql" is invalid: spec: Forbidden: updates to statefulset spec for fields other than 'replicas', ...`. The StatefulSet has to be re-created, which loses the data of the ephemeral server: dump it first. On the test installation, in this order:
+
+1. Pause `provider-sql`: `kubectl annotate databases.postgresql.sql.m.crossplane.io,roles.postgresql.sql.m.crossplane.io -A --all crossplane.io/paused=true`. Otherwise it re-creates empty databases and roles on the new server before the restore.
+2. Dump: `pg_dumpall -U postgres --clean --if-exists`, run in the server's pod, into a file outside the repository (it holds the roles' password hashes).
+3. Sync the new values, then `kubectl -n postgres-system delete statefulset postgres-server-postgresql`. Argo CD re-creates it, with its volume.
+4. Restore: `psql -U postgres -f -` in the new pod, fed with the dump. A dump taken afterwards was the same as the first (except pg_dump's random `\restrict` keys), role password hashes included: the apps' connection Secrets stayed valid.
+5. Unpause: the same `annotate`, with `crossplane.io/paused-`. Every `Database` and `Role` was `Ready` again, and the demo apps answered with their data, without a restart.
+
+
 ## Server-side names: `<namespace>_<name>` (a security fix)
 
 All tenants share one Postgres server, so the names of roles and databases on it must be unique across namespaces. The first version named both after the XR's `metadata.name` only. That had a real consequence, reproduced on kind with two throwaway namespaces ([#21](https://github.com/idPlatformKit/Orchestrator/issues/21)):
@@ -111,6 +131,7 @@ Using `backstage.io/kubernetes-namespace` instead looked simpler, but a namespac
 ```sh
 make local-up
 make try-postgres-database   # applies examples/postgres-database.yaml, prints the connection secret
+make try-postgres-server     # the pinned version, and a database across a restart of the server
 ```
 
 Verified end-to-end (not just `Ready`): the generated credentials were used to run an actual `psql` session against the shared server — connect, `CREATE TABLE`, `INSERT`, `SELECT` all succeeded as the auto-provisioned role.
