@@ -1,11 +1,25 @@
 # Bitnami "postgresql" chart values for the shared, local-dev-only Postgres
 # server that provider-sql manages logical databases/roles against.
-# Not for production use: single replica, default/ephemeral storage.
+# Not for production use: single replica, fixed admin password.
 architecture: standalone
 
+# The server's version, pinned: the chart's default image is
+# bitnami/postgresql:latest (Bitnami's free images are published under latest
+# only), which would give each new cluster whatever latest is that day.
+# Pinned by the multi-arch digest of latest on 2026-12-06:
+# postgres-version: 18.7
+# The line above is read by CI (make try-postgres-database checks the running
+# server against it) and by idpk's CI (its local postgres image must have the
+# same major). Upgrading: docs/compositions/postgres-database.md.
+image:
+  digest: sha256:48d22550efe0811ebb3148d60d42faa2735a6d8db5caa2949620d71d9abc6e90
+
 primary:
+  # The tenants' databases survive a restart of the server's pod. kind's
+  # default StorageClass (local-path) keeps the volume on the node.
   persistence:
-    enabled: false
+    enabled: true
+    size: 2Gi
 
 # Admin password comes from a Secret created by `make postgres-bootstrap-secrets`
 # (dev default), so it never sits in Git or in an Argo CD Application spec.

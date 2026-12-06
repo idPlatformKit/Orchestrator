@@ -47,7 +47,7 @@ GITOPS_REVISION ?= main
 	postgres-server-install postgres-server-uninstall \
 	openbao-server-install openbao-server-uninstall \
 	compositions-apply compositions-delete \
-	try-postgres-database try-tenant local-up local-down \
+	try-postgres-database try-postgres-server try-tenant local-up local-down \
 	postgres-bootstrap-secrets openbao-bootstrap-secrets bootstrap-secrets \
 	argocd-install gitops-root-apply gitops-wait local-up-gitops \
 	backstage-reader-apply backstage-token \
@@ -520,6 +520,11 @@ compositions-apply:
 
 compositions-delete:
 	kubectl delete -k compositions/ --ignore-not-found
+
+# The shared Postgres server runs its pinned version, and its databases
+# survive a restart of its pod (#74).
+try-postgres-server:
+	./scripts/try-postgres-server.sh
 
 try-postgres-database:
 	kubectl apply -f examples/postgres-database.yaml

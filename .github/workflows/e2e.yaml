@@ -66,6 +66,9 @@ jobs:
       - name: PostgresDatabase composition
         run: make try-postgres-database
 
+      - name: Postgres server (pinned version, data across a restart)
+        run: make try-postgres-server
+
       - name: App composition (hello, staging then prod)
         run: make try-app
 
@@ -127,6 +130,9 @@ jobs:
 
       - name: PostgresDatabase composition
         run: make try-postgres-database
+
+      - name: Postgres server (pinned version, data across a restart)
+        run: make try-postgres-server
 
       - name: App composition (hello, staging then prod)
         run: make try-app
