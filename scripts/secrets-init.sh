@@ -11,6 +11,8 @@
 # unless .idpk.env did.
 #
 # --no-push: write the encrypted files to .idpk/secrets/ only.
+# Their namespaces aren't written here: the platform owns them
+# (platform/namespaces/, Argo CD's platform-namespaces Application).
 # Bash 3.2 compatible (macOS).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -145,13 +147,6 @@ for f in $files; do
 	changed="$changed $f"
 done
 
-# The namespaces the SopsSecrets live in, in case the services that use them
-# haven't created them yet. Never pruned nor deleted with the Application.
-{
-	for ns in postgres-system openbao-system dex backstage-system; do
-		printf -- '---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: %s\n  annotations:\n    argocd.argoproj.io/sync-options: Prune=false,Delete=false\n' "$ns"
-	done
-} >.idpk/secrets/namespaces.yaml
 cat >.idpk/secrets/README.md <<EOF
 # Installation secrets
 
@@ -170,7 +165,7 @@ fi
 [ "$push" = 1 ] || { echo "Written to .idpk/secrets/ (not pushed)."; exit 0; }
 
 pushed=0
-for f in namespaces.yaml README.md $files; do
+for f in README.md $files; do
 	sha=$(gh api "repos/$repo/contents/secrets/$f" --jq .sha 2>/dev/null || true)
 	current=$(gh api "repos/$repo/contents/secrets/$f" --jq .content 2>/dev/null | base64 -d 2>/dev/null || true)
 	[ "$current" = "$(cat ".idpk/secrets/$f")" ] && continue

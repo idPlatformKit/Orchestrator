@@ -1,0 +1,26 @@
+# Platform namespaces that hold the installation's SopsSecrets (#81,
+# docs/secrets.md), created before the secrets are synced (wave -3), and
+# before the services that use them: their Applications only create them
+# (CreateNamespace), without tracking them. backstage-system is the
+# backstage-reader Application's (wave -3 too).
+# Never pruned, nor deleted with the Application: they hold the platform.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: postgres-system
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openbao-system
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dex
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
