@@ -11,7 +11,7 @@ spec:
     type: oidc
     path: oidc
     description: Sign-in with GitHub, through Dex
-    oidcDiscoveryUrl: https://dex.127.0.0.1.nip.io
+    oidcDiscoveryUrl: https://dex.{{ .Values.domain }}
     oidcClientId: openbao
     oidcClientSecretSecretRef:
       name: openbao-oidc

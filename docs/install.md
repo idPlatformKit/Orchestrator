@@ -13,7 +13,7 @@ Then open **https://portal.127.0.0.1.nip.io** and sign in with GitHub.
 ## What you need
 
 - Docker running (Docker Desktop, OrbStack, Colima…), `kind` v0.32 or later, `kubectl`, `helm`, `openssl`, `git`, `curl`, and the GitHub CLI `gh`, signed in. Optional: [kubelogin](https://github.com/int128/kubelogin), for kubectl as yourself (`make kubeconfig-sso`).
-- Host ports 80 and 443 free: the platform serves `https://<name>.127.0.0.1.nip.io` there, on `127.0.0.1` only.
+- Host ports 80 and 443 free: the platform serves `https://<name>.127.0.0.1.nip.io` there, on `127.0.0.1` only. Another domain that resolves to `127.0.0.1` works too: `IDPK_DOMAIN=localtest.me make setup` ([gateway.md](gateway.md#the-domain)).
 - A **GitHub org** you own, with **at least one team**. A free org is enough: create one at https://github.com/account/organizations/new. Use a test org if you're only trying IdPlatformKit.
 
 `make setup` checks all of this and says what's missing, with the command or link to fix it.

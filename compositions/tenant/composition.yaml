@@ -8,6 +8,21 @@ spec:
     kind: Tenant
   mode: Pipeline
   pipeline:
+    # The installation's EnvironmentConfig (platform/installation/), into
+    # the context: its domain.
+    - step: installation
+      functionRef:
+        name: function-environment-configs
+      input:
+        apiVersion: environmentconfigs.fn.crossplane.io/v1beta1
+        kind: Input
+        spec:
+          environmentConfigs:
+            - type: Reference
+              ref:
+                name: idpk-installation
+          policy:
+            resolution: Required
     # One set of resources per environment, so a template rather than
     # patch-and-transform, which can't loop over spec.environments.
     - step: compose
@@ -25,6 +40,7 @@ spec:
             {{- $vault := and $xr.spec.vault $xr.spec.vault.enabled }}
             {{- /* Composed resources that already exist, by name. */}}
             {{- $observed := .observed.resources | default dict }}
+            {{- $domain := index .context "apiextensions.crossplane.io/environment" "domain" }}
             {{- /*
               What each environment changes (docs/environments.md):
               - pss: the Pod Security Standard Pod Security Admission
@@ -391,7 +407,7 @@ spec:
                 boundClaims:
                   groups: "*:{{ $owner }}"
                 allowedRedirectUris:
-                  - https://openbao.127.0.0.1.nip.io/ui/vault/auth/oidc/oidc/callback
+                  - https://openbao.{{ $domain }}/ui/vault/auth/oidc/oidc/callback
                   - http://localhost:8250/oidc/callback
                 tokenPolicies:
                   - tenant-{{ $tenant }}

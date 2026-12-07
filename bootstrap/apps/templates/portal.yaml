@@ -1,4 +1,4 @@
-# Wave 0: the portal (platform/portal/ chart), at https://portal.127.0.0.1.nip.io.
+# Wave 0: the portal (platform/portal/ chart), at https://portal.<domain>.
 # Needs the Gateway and the backstage-reader ServiceAccount (wave -1), and
 # the portal-secrets Secret created by `make bootstrap-secrets`.
 apiVersion: argoproj.io/v1alpha1
@@ -22,6 +22,7 @@ spec:
           instancesRepo: {{ .Values.github.instancesRepo | quote }}
         image:
           tag: {{ .Values.portal.imageTag | quote }}
+        domain: {{ .Values.domain | quote }}
   destination:
     server: https://kubernetes.default.svc
     namespace: backstage-system

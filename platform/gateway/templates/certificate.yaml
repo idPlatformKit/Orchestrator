@@ -1,4 +1,5 @@
-# One wildcard certificate for every platform hostname. nip.io resolves
+# One wildcard certificate for every platform hostname, signed by the local
+# CA (local profile). With the default domain, nip.io resolves
 # <anything>.127.0.0.1.nip.io to 127.0.0.1, so no DNS setup is needed.
 apiVersion: cert-manager.io/v1
 kind: Certificate
@@ -8,7 +9,7 @@ metadata:
 spec:
   secretName: platform-tls
   dnsNames:
-    - "*.127.0.0.1.nip.io"
+    - "*.{{ .Values.domain }}"
   # macOS rejects TLS server certificates without the serverAuth extended
   # key usage.
   usages:

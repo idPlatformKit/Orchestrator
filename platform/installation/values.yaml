@@ -1,0 +1,3 @@
+# The installation's domain. Set by the root Application (bootstrap/apps) or
+# by `make compositions-apply`, from IDPK_DOMAIN.
+domain: 127.0.0.1.nip.io

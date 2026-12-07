@@ -5,7 +5,7 @@ apiVersion: kind.x-k8s.io/v1alpha4
 name: idplatformkit-local
 networking:
   # Explicit because the platform Gateway's fixed ClusterIP, 10.96.0.80, must
-  # be in it (platform/gateway/envoyproxy.yaml).
+  # be in it (platform/gateway's envoyproxy).
   serviceSubnet: 10.96.0.0/16
 nodes:
   - role: control-plane
@@ -15,7 +15,7 @@ nodes:
     # list). Image from the kind v0.32.0 release notes.
     image: kindest/node:v1.36.1@sha256:3489c7674813ba5d8b1a9977baea8a6e553784dab7b84759d1014dbd78f7ebd5
     # Host ports 80/443 -> the Envoy Gateway Service's fixed NodePorts (see
-    # platform/gateway/envoyproxy.yaml), so https://<name>.127.0.0.1.nip.io
+    # platform/gateway's envoyproxy), so https://<name>.<domain>
     # reaches the platform Gateway without port-forwards. Bound to 127.0.0.1
     # only: nothing is exposed on the host's network.
     extraPortMappings:
@@ -28,8 +28,9 @@ nodes:
         listenAddress: 127.0.0.1
         protocol: TCP
     extraMounts:
-      # kubeadm patches for the control plane's static Pods.
-      - hostPath: __ORCHESTRATOR_DIR__/local/kubeadm-patches
+      # kubeadm patches for the control plane's static Pods, rendered by
+      # `make kind-up` from local/kubeadm-patches/.
+      - hostPath: __ORCHESTRATOR_DIR__/.idpk/kubeadm-patches
         containerPath: /kind/kubeadm-patches
         readOnly: true
       # The API server's authentication configuration and audit policy,

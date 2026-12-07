@@ -1,0 +1,10 @@
+apiVersion: v2
+name: gateway
+description: >-
+  The platform's single HTTPS entry point: one Gateway serving *.<domain>
+  with a wildcard certificate. Shared by the local flow (`make gateway-apply`,
+  helm template) and the GitOps flow (the `gateway` Application). Needs
+  cert-manager and Envoy Gateway (their CRDs), and, in the local profile, the
+  local CA Secret created by `make local-ca-secret`.
+type: application
+version: 0.1.0

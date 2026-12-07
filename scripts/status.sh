@@ -6,7 +6,6 @@ set -uo pipefail
 
 cd "$(dirname "$0")/.."
 CLUSTER=idplatformkit-local
-DOMAIN=127.0.0.1.nip.io
 CA=.local-ca/ca.crt
 
 if [ -t 1 ]; then
@@ -19,9 +18,10 @@ ok() { printf '  %s✓%s %s\n' "$green" "$reset" "$1"; }
 warn() { printf '  %s!%s %s\n' "$yellow" "$reset" "$1"; }
 fail() { printf '  %s✗%s %s\n' "$red" "$reset" "$1"; }
 
-IDPK_GITHUB_ORG=''; IDPK_INSTANCES_REPO=instances
+IDPK_GITHUB_ORG=''; IDPK_INSTANCES_REPO=instances; IDPK_DOMAIN=''
 # shellcheck disable=SC1091
 [ -f .idpk.env ] && . ./.idpk.env
+DOMAIN=${IDPK_DOMAIN:-127.0.0.1.nip.io}
 
 printf '\n%sIdPlatformKit status%s\n\n' "$bold" "$reset"
 

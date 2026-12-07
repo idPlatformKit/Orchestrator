@@ -19,6 +19,9 @@ spec:
         releaseName: dex
         valueFiles:
           - $values/platform/dex/values.yaml
+        # The values that depend on the domain (files/dex-values.yaml).
+        valuesObject:
+          {{- tpl (.Files.Get "files/dex-values.yaml") . | nindent 10 }}
     - repoURL: {{ .Values.repoURL }}
       targetRevision: {{ .Values.targetRevision }}
       ref: values
@@ -68,6 +71,10 @@ spec:
     repoURL: {{ .Values.repoURL }}
     targetRevision: {{ .Values.targetRevision }}
     path: platform/openbao-sso
+    helm:
+      releaseName: openbao-sso
+      valuesObject:
+        domain: {{ .Values.domain | quote }}
   destination:
     server: https://kubernetes.default.svc
   syncPolicy:

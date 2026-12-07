@@ -42,14 +42,19 @@ const (
 	// The key of the namespace in the required resources.
 	requiredNamespace = "namespace"
 
-	// The platform's Gateway, and the domain its wildcard certificate covers.
+	// The platform's Gateway.
 	gatewayName      = "platform"
 	gatewayNamespace = "platform-gateway"
 	gatewaySection   = "https"
 	// Where Envoy Gateway runs the Gateway's proxy pods: the tenant
 	// namespaces only accept traffic from their own pods otherwise.
 	gatewayProxyNamespace = "envoy-gateway-system"
-	domain                = "127.0.0.1.nip.io"
+
+	// Where function-environment-configs puts the installation's
+	// EnvironmentConfig (platform/installation/), and the key of its domain:
+	// the Gateway's wildcard certificate covers *.<domain>.
+	contextEnvironment = "apiextensions.crossplane.io/environment"
+	environmentDomain  = "domain"
 )
 
 // Function composes an App.
@@ -92,6 +97,13 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 	env := Environment{Name: labels[labelEnvironment], Tenant: labels[labelTenant]}
 	if env.Name == "" || env.Tenant == "" {
 		response.Fatal(rsp, errors.Errorf("namespace %q isn't a tenant's environment: an App lives in <tenant>-<environment>, created by a Tenant", ns))
+		return rsp, nil
+	}
+	if v, ok := request.GetContextKey(req, contextEnvironment); ok {
+		env.Domain = v.GetStructValue().GetFields()[environmentDomain].GetStringValue()
+	}
+	if env.Domain == "" {
+		response.Fatal(rsp, errors.Errorf("no domain in the context's %s: the composition's first step reads the EnvironmentConfig idpk-installation (platform/installation/)", contextEnvironment))
 		return rsp, nil
 	}
 
@@ -161,6 +173,9 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 type Environment struct {
 	Name   string // staging or prod
 	Tenant string
+	// The installation's domain: the App is published at
+	// https://<app>-<namespace>.<domain>.
+	Domain string
 }
 
 // The rules of each environment. Unknown environments get staging's.
@@ -230,7 +245,7 @@ func Compose(app, ns string, env Environment, spec Spec, confirmed Confirmed, ob
 	svcStatus := map[string]any{}
 	cmpStatus := map[string]any{}
 
-	host := fmt.Sprintf("%s-%s.%s", app, ns, domain)
+	host := fmt.Sprintf("%s-%s.%s", app, ns, env.Domain)
 	if l := len(app) + 1 + len(ns); l > 63 {
 		return nil, errors.Errorf("the App's hostname label %s-%s is %d characters long, at most 63: shorten the App's name", app, ns, l)
 	}

@@ -1,7 +1,7 @@
 # The IdPlatformKit portal, deployed in the cluster. Installed by
 # `make portal-install` (local flow) and by the `portal` Argo CD Application
 # (GitOps flow), which pass the installation's values from .idpk.env:
-# github.org and github.instancesRepo. Nothing installation-specific is
+# github.org, github.instancesRepo and domain. Nothing installation-specific is
 # committed here.
 
 image:
@@ -10,9 +10,10 @@ image:
   tag: sha-f660f6a
   pullPolicy: IfNotPresent
 
-# Public URL of the portal, through the platform Gateway (platform/gateway/).
-# Also the base of the GitHub OAuth App's callback URL.
-baseUrl: https://portal.127.0.0.1.nip.io
+# The installation's domain. The portal is https://portal.<domain>, through
+# the platform Gateway (platform/gateway/): also the base of the GitHub OAuth
+# App's callback URL. The apps it links to are https://<app>-<namespace>.<domain>.
+domain: 127.0.0.1.nip.io
 
 github:
   # Required: the GitHub org whose members sign in and whose teams own tenants.

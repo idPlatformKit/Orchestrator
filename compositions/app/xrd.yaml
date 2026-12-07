@@ -108,7 +108,7 @@ spec:
                         type: object
                         description: >-
                           Publish the component on the platform's Gateway,
-                          at https://<app>-<namespace>.127.0.0.1.nip.io<path>.
+                          at https://<app>-<namespace>.<domain><path>, the installation's domain.
                           Needs port.
                         properties:
                           protocol:

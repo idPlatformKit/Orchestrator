@@ -12,6 +12,7 @@ import (
 	"github.com/crossplane/function-sdk-go/resource/composed"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	"google.golang.org/protobuf/types/known/structpb"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -43,7 +44,10 @@ func namespace(name string, labels map[string]string) *fnv1.Resources {
 	return &fnv1.Resources{Items: []*fnv1.Resource{{Resource: s}}}
 }
 
-func newRequest(t *testing.T, ns *fnv1.Resources) *fnv1.RunFunctionRequest {
+// newRequest: the App, its namespace when given, and the installation's
+// domain in the context, as function-environment-configs puts it, unless
+// empty.
+func newRequest(t *testing.T, ns *fnv1.Resources, domain string) *fnv1.RunFunctionRequest {
 	t.Helper()
 	xr := &unstructured.Unstructured{}
 	if err := xr.UnmarshalJSON([]byte(app)); err != nil {
@@ -60,6 +64,13 @@ func newRequest(t *testing.T, ns *fnv1.Resources) *fnv1.RunFunctionRequest {
 	if ns != nil {
 		req.RequiredResources = map[string]*fnv1.Resources{requiredNamespace: ns}
 	}
+	if domain != "" {
+		c, err := structpb.NewStruct(map[string]any{contextEnvironment: map[string]any{environmentDomain: domain}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Context = c
+	}
 	return req
 }
 
@@ -68,6 +79,7 @@ func TestRunFunction(t *testing.T) {
 
 	cases := map[string]struct {
 		ns            *fnv1.Resources
+		domain        string
 		wantResources []string
 		wantFatal     string
 	}{
@@ -79,6 +91,11 @@ func TestRunFunction(t *testing.T) {
 			ns:        namespace("shop-staging", nil),
 			wantFatal: "isn't a tenant's environment",
 		},
+		"RefusesWithoutTheInstallationsDomain": {
+			ns:        tenantNs,
+			domain:    "-",
+			wantFatal: "no domain in the context",
+		},
 		"ComposesTheServicesFirst": {
 			ns:            tenantNs,
 			wantResources: []string{"postgres-db"},
@@ -87,7 +104,14 @@ func TestRunFunction(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			f := &Function{log: logging.NewNopLogger()}
-			rsp, err := f.RunFunction(context.Background(), newRequest(t, tc.ns))
+			domain := tc.domain
+			switch domain {
+			case "":
+				domain = "127.0.0.1.nip.io"
+			case "-":
+				domain = ""
+			}
+			rsp, err := f.RunFunction(context.Background(), newRequest(t, tc.ns, domain))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -151,8 +175,8 @@ func names(c *Composed) []string {
 }
 
 func TestCompose(t *testing.T) {
-	staging := Environment{Name: "staging", Tenant: "shop"}
-	prod := Environment{Name: "prod", Tenant: "shop"}
+	staging := Environment{Name: "staging", Tenant: "shop", Domain: "127.0.0.1.nip.io"}
+	prod := Environment{Name: "prod", Tenant: "shop", Domain: "127.0.0.1.nip.io"}
 
 	t.Run("ComponentsWaitForTheirServices", func(t *testing.T) {
 		c, err := Compose("orders", "shop-staging", staging, spec(), Confirmed{}, nil)
@@ -194,6 +218,19 @@ func TestCompose(t *testing.T) {
 		}
 		if c.Status["url"] != "https://orders-shop-staging.127.0.0.1.nip.io" {
 			t.Errorf("url: got %v", c.Status["url"])
+		}
+		other := staging
+		other.Domain = "platform.example.com"
+		c2, err := Compose("orders", "shop-staging", other, spec(), Confirmed{}, observed(readyDB()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c2.Status["url"] != "https://orders-shop-staging.platform.example.com" {
+			t.Errorf("url with another domain: got %v", c2.Status["url"])
+		}
+		hosts, _, _ := unstructured.NestedStringSlice(c2.Resources["route"].Resource.Object, "spec", "hostnames")
+		if len(hosts) != 1 || hosts[0] != "orders-shop-staging.platform.example.com" {
+			t.Errorf("route hostnames: %v", hosts)
 		}
 		if c.Resources["postgres-db"].Ready != resource.ReadyTrue {
 			t.Error("postgres-db should be ready")
@@ -356,7 +393,7 @@ func TestResolveEnv(t *testing.T) {
 }
 
 func TestRetainedServices(t *testing.T) {
-	staging := Environment{Name: "staging", Tenant: "shop"}
+	staging := Environment{Name: "staging", Tenant: "shop", Domain: "127.0.0.1.nip.io"}
 	// The App had a database, cache-db, that isn't in its spec any more.
 	o := readyDB()
 	o["postgres-cache-db"] = map[string]any{"status": map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": "True"}}}}
@@ -439,7 +476,7 @@ func TestRetainedServices(t *testing.T) {
 }
 
 func TestScheduledComponents(t *testing.T) {
-	prod := Environment{Name: "prod", Tenant: "shop"}
+	prod := Environment{Name: "prod", Tenant: "shop", Domain: "127.0.0.1.nip.io"}
 	s := spec()
 	s.Components["export"] = Component{Image: "api", Command: []string{"/app", "export"}, Schedule: "0 2 * * *",
 		Env: map[string]string{"DATABASE_URL": "${services.db.url}"}}
@@ -510,7 +547,7 @@ func TestCommand(t *testing.T) {
 }
 
 func TestMigration(t *testing.T) {
-	staging := Environment{Name: "staging", Tenant: "shop"}
+	staging := Environment{Name: "staging", Tenant: "shop", Domain: "127.0.0.1.nip.io"}
 	const v1, v2 = "registry.example/api@sha256:v1", "registry.example/api@sha256:v2"
 	withMigrate := func(image string) Spec {
 		s := spec()

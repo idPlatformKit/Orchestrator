@@ -1,0 +1,9 @@
+# Puts the installation's EnvironmentConfig (idpk-installation, from
+# platform/installation/) in a composition's context, for the steps after it:
+# the Tenant and App compositions read the installation's domain there.
+apiVersion: pkg.crossplane.io/v1
+kind: Function
+metadata:
+  name: function-environment-configs
+spec:
+  package: xpkg.crossplane.io/crossplane-contrib/function-environment-configs:v0.9.3

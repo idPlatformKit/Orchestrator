@@ -13,8 +13,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ENV_FILE=.idpk.env
 TEMPLATE_REPO=idPlatformKit/instances-template
-PORTAL_URL=https://portal.127.0.0.1.nip.io
-DEX_URL=https://dex.127.0.0.1.nip.io
 
 if [ -t 1 ]; then
 	bold=$(printf '\033[1m'); dim=$(printf '\033[2m'); red=$(printf '\033[31m')
@@ -59,14 +57,20 @@ printf '%sIdPlatformKit setup%s\n' "$bold" "$reset"
 printf 'Installs nothing yet: it checks your machine, then prepares your GitHub org.\n'
 printf 'At the end, %smake up%s builds the platform.\n' "$bold" "$reset"
 
-# Existing configuration, if any.
+# Existing configuration, if any. The domain isn't asked: IDPK_DOMAIN in the
+# environment (IDPK_DOMAIN=localtest.me make setup), or the existing
+# configuration's, or the local profile's default.
+domain_from_env=${IDPK_DOMAIN:-}
 IDPK_GITHUB_ORG=''; IDPK_INSTANCES_REPO=''; AUTH_GITHUB_CLIENT_ID=''; AUTH_GITHUB_CLIENT_SECRET=''
-DEX_GITHUB_CLIENT_ID=''; DEX_GITHUB_CLIENT_SECRET=''
+DEX_GITHUB_CLIENT_ID=''; DEX_GITHUB_CLIENT_SECRET=''; IDPK_DOMAIN=''
 if [ -f "$ENV_FILE" ]; then
 	# shellcheck disable=SC1090
 	. "./$ENV_FILE"
 	printf '\nFound %s: its values are offered as defaults.\n' "$ENV_FILE"
 fi
+domain=${domain_from_env:-${IDPK_DOMAIN:-127.0.0.1.nip.io}}
+PORTAL_URL=https://portal.$domain
+DEX_URL=https://dex.$domain
 
 # --- 1. Tools ---------------------------------------------------------------
 step "1/6  Tools"
@@ -125,7 +129,7 @@ if kind get clusters 2>/dev/null | grep -qx idplatformkit-local; then
 else
 	for port in 80 443; do
 		if command -v lsof >/dev/null 2>&1 && lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
-			fail "Port $port is in use. The platform serves https://<name>.127.0.0.1.nip.io on 80 and 443."
+			fail "Port $port is in use. The platform serves https://<name>.$domain on 80 and 443."
 			info "Find what holds it: lsof -nP -iTCP:$port -sTCP:LISTEN"
 			exit 1
 		fi
@@ -297,6 +301,7 @@ cat > "$ENV_FILE" <<EOF
 # the OAuth Apps' client secrets. Read by the Makefile.
 IDPK_GITHUB_ORG=$org
 IDPK_INSTANCES_REPO=$repo
+IDPK_DOMAIN=$domain
 AUTH_GITHUB_CLIENT_ID=$AUTH_GITHUB_CLIENT_ID
 AUTH_GITHUB_CLIENT_SECRET=$AUTH_GITHUB_CLIENT_SECRET
 DEX_GITHUB_CLIENT_ID=$DEX_GITHUB_CLIENT_ID

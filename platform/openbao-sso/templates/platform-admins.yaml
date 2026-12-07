@@ -36,7 +36,7 @@ spec:
     boundClaims:
       groups: "*:platform-admins"
     allowedRedirectUris:
-      - https://openbao.127.0.0.1.nip.io/ui/vault/auth/oidc/oidc/callback
+      - https://openbao.{{ .Values.domain }}/ui/vault/auth/oidc/oidc/callback
       - http://localhost:8250/oidc/callback
     tokenPolicies: [platform-admin]
     tokenTtl: 3600

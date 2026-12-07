@@ -8,7 +8,7 @@ apiVersion: apiserver.config.k8s.io/v1
 kind: AuthenticationConfiguration
 jwt:
   - issuer:
-      url: https://dex.127.0.0.1.nip.io
+      url: https://dex.__IDPK_DOMAIN__
       audiences:
         - kubernetes
       certificateAuthority: |

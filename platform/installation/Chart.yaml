@@ -1,0 +1,9 @@
+apiVersion: v2
+name: installation
+description: >-
+  What compositions and functions need to know about the installation, as an
+  EnvironmentConfig: its domain. Shared by the local flow (`make
+  compositions-apply`, helm template) and the GitOps flow (the `installation`
+  Application).
+type: application
+version: 0.1.0

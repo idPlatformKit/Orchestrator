@@ -4,9 +4,10 @@
 # platform Gateway, and must trust the certificate).
 configs:
   cm:
+    url: https://argocd.__IDPK_DOMAIN__
     oidc.config: |
       name: GitHub
-      issuer: https://dex.127.0.0.1.nip.io
+      issuer: https://dex.__IDPK_DOMAIN__
       clientID: argocd
       # The dex-argocd Secret (argocd namespace), created by `make dex-secret`
       # with the same value as Dex's ARGOCD_CLIENT_SECRET.

@@ -30,6 +30,10 @@ jobs:
   kind:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Another domain than the default (#71): localtest.me resolves to
+    # 127.0.0.1 too. The gitops job keeps the default, so both are tested.
+    env:
+      IDPK_DOMAIN: localtest.me
     steps:
       - uses: actions/checkout@v4
 

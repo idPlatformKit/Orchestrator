@@ -1,0 +1,9 @@
+apiVersion: v2
+name: openbao-sso
+description: >-
+  Sign-in to OpenBao through Dex, in its root namespace. Managed with
+  provider-vault, like the tenants' OpenBao resources. Needs provider-vault
+  (providers/), Dex (platform/dex/) and the openbao-oidc Secret created by
+  `make dex-secret`. Each Tenant adds its own role (compositions/tenant/).
+type: application
+version: 0.1.0
