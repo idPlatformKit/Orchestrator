@@ -93,3 +93,14 @@ On a new org, `idpk-test`, on macOS with OrbStack (the local CA was already trus
 - The instances repository must be public on this local install. A private one needs repository credentials in Argo CD.
 - GitHub only. GitLab is planned in [#46](https://github.com/idPlatformKit/Orchestrator/issues/46).
 - Like the rest of the platform: local dev credentials, single replicas, an in-memory portal catalog that's rebuilt from GitHub on every restart. A reference setup, not production.
+- **OpenBao keeps nothing across a restart.** It runs in dev mode, in memory: when its pod restarts (the kind node stopped and started again, Docker Desktop restarted, the Mac asleep long enough), it comes back empty. Crossplane re-creates what it manages: the tenants' namespaces, mounts, policies, roles and auth methods. It doesn't re-create the **values** of the secrets, which nobody declares: write them again (`make try-tenant` writes its own test secret). HA OpenBao with persistent storage is [#37](https://github.com/idPlatformKit/Orchestrator/issues/37).
+
+  Seen after such a restart: the `oidc` auth method (`platform/openbao-sso/`) was mounted while its configuration failed, probably before Dex was reachable. provider-vault then tried to create it again forever, and the `openbao-sso` Application stayed Degraded with `path is already in use at oidc/` ([#16](https://github.com/idPlatformKit/Orchestrator/issues/16#issuecomment-7476706346)). To unblock it:
+
+  ```sh
+  kubectl -n openbao-system exec openbao-0 -- sh -c 'VAULT_TOKEN=root-local-dev bao auth disable oidc'
+  kubectl annotate authbackends.jwt.vault.m.upbound.io oidc -n openbao-system \
+    crossplane.io/external-create-pending- crossplane.io/external-create-failed-
+  ```
+
+  The auth method is back in seconds, and its roles within a few minutes, at their next reconcile.
