@@ -20,3 +20,4 @@ resources:
   - tenants-namespace.yaml
   - postgres-providerconfig.yaml
   - openbao-providerconfig.yaml
+  - openbao-crossplane-policy.yaml

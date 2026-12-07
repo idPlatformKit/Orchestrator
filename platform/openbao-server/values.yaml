@@ -60,55 +60,19 @@ server:
         }
       }
 
-      # provider-vault configures OpenBao: tenant namespaces, their mounts,
-      # policies and Kubernetes auth, and the oidc sign-in in the root
-      # namespace. `+` is any one tenant namespace. In effect it is an
-      # admin of OpenBao, since it writes policies and the roles that grant
-      # them (platform-admin included).
+      # provider-vault configures OpenBao. Its policy here only lets it
+      # write that same policy: the real one is a managed resource in Git
+      # (providers/openbao-crossplane-policy.yaml), applied by provider-vault
+      # itself, so it changes with a commit. Self-initialization never runs
+      # again on an initialized server.
       initialize "crossplane" {
         request "crossplane-policy" {
           operation = "create"
           path = "sys/policies/acl/crossplane"
           data = {
             policy = <<-EOP
-              path "sys/namespaces/*" {
-                capabilities = ["create", "read", "update", "patch", "delete", "list"]
-              }
-              path "sys/auth" {
-                capabilities = ["read"]
-              }
-              path "sys/auth/oidc" {
-                capabilities = ["create", "read", "update", "delete", "sudo"]
-              }
-              path "sys/mounts/auth/oidc/*" {
-                capabilities = ["read", "update", "sudo"]
-              }
-              path "auth/oidc/*" {
-                capabilities = ["create", "read", "update", "patch", "delete", "list"]
-              }
-              path "sys/policies/acl/*" {
-                capabilities = ["create", "read", "update", "patch", "delete", "list"]
-              }
-              path "+/sys/auth" {
-                capabilities = ["read"]
-              }
-              path "+/sys/auth/kubernetes" {
-                capabilities = ["create", "read", "update", "delete", "sudo"]
-              }
-              path "+/sys/mounts/auth/kubernetes/*" {
-                capabilities = ["read", "update", "sudo"]
-              }
-              path "+/auth/kubernetes/*" {
-                capabilities = ["create", "read", "update", "patch", "delete", "list"]
-              }
-              path "+/sys/mounts" {
-                capabilities = ["read"]
-              }
-              path "+/sys/mounts/*" {
-                capabilities = ["create", "read", "update", "delete"]
-              }
-              path "+/sys/policies/acl/*" {
-                capabilities = ["create", "read", "update", "patch", "delete", "list"]
+              path "sys/policies/acl/crossplane" {
+                capabilities = ["create", "read", "update"]
               }
               # The Terraform provider works with a child token.
               path "auth/token/create" {

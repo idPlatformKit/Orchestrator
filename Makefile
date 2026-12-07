@@ -151,7 +151,7 @@ providers-apply:
 # on -- connectivity/credential errors only surface on resources that use it
 # (e.g. a Tenant's VaultNamespace), so this just applies it.
 openbao-providerconfig-apply:
-	kubectl apply -f providers/openbao-providerconfig.yaml
+	kubectl apply -f providers/openbao-providerconfig.yaml -f providers/openbao-crossplane-policy.yaml
 
 # Shared, local-dev-only Postgres server that provider-sql manages logical
 # databases/roles against (see platform/postgres-server/values.yaml).
