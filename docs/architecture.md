@@ -94,7 +94,7 @@ Plain native-resource composed objects (`Namespace`, `ResourceQuota`, ...) don't
 Two "foundational infrastructure" servers, installed directly via Helm (not provisioned *by* Crossplane) — the same tier as Crossplane and Argo CD themselves, and explicitly **not production-grade**: single replica, dev/in-memory modes, fixed local credentials.
 
 - `platform/postgres-server/` — Bitnami `postgresql` chart. One shared server; `PostgresDatabase` claims get a logical database + role on it (see [compositions/postgres-database.md](compositions/postgres-database.md)).
-- `platform/openbao-server/` — [OpenBao](https://openbao.org/) (not HashiCorp Vault) in dev mode. Chosen specifically because it ships real Vault **Namespaces** — genuine per-tenant secrets isolation — free in its community edition, where Vault gates that behind Enterprise. See [compositions/tenant.md](compositions/tenant.md) for why that distinction mattered here.
+- `platform/openbao-server/` — [OpenBao](https://openbao.org/) (not HashiCorp Vault): one replica, Raft storage, auto-unsealed, no root token ([openbao.md](openbao.md)). Chosen specifically because it ships real Vault **Namespaces** — genuine per-tenant secrets isolation — free in its community edition, where Vault gates that behind Enterprise. See [compositions/tenant.md](compositions/tenant.md) for why that distinction mattered here.
 
 ### HTTPS entry point (`platform/gateway/`)
 
