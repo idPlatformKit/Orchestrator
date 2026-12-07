@@ -686,6 +686,10 @@ gitops-wait:
 	@# Application OutOfSync, and still Healthy.
 	kubectl wait application/instances -n $(ARGOCD_NAMESPACE) \
 		--for=jsonpath='{.status.sync.status}'=Synced --timeout=300s
+	@# Same for the installation's secrets: a Namespace owned by two
+	@# Applications left installation-secrets OutOfSync and Healthy (#81).
+	kubectl wait application/installation-secrets -n $(ARGOCD_NAMESPACE) \
+		--for=jsonpath='{.status.sync.status}'=Synced --timeout=300s
 	kubectl get applications -n $(ARGOCD_NAMESPACE)
 
 local-up-gitops: require-config kind-up argocd-install gitops-bootstrap-secrets gitops-root-apply gitops-wait
