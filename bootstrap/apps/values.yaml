@@ -40,4 +40,4 @@ instances:
 # The portal image (ghcr.io/idplatformkit/portal), built by idPlatformKit/portal.
 # Pinned like the charts: keep in sync with PORTAL_IMAGE_TAG in the Makefile.
 portal:
-  imageTag: sha-f660f6a
+  imageTag: sha-96ed189
