@@ -10,7 +10,7 @@ export IDPK_GITHUB_ORG IDPK_INSTANCES_REPO IDPK_DOMAIN AUTH_GITHUB_CLIENT_ID AUT
 	DEX_GITHUB_CLIENT_ID DEX_GITHUB_CLIENT_SECRET
 # The portal image (ghcr.io/idplatformkit/portal), built by idPlatformKit/portal.
 # Pinned like the charts: keep in sync with bootstrap/apps/values.yaml.
-PORTAL_IMAGE_TAG ?= sha-f660f6a
+PORTAL_IMAGE_TAG ?= sha-96ed189
 
 CLUSTER_NAME ?= idplatformkit-local
 CROSSPLANE_NAMESPACE ?= crossplane-system
