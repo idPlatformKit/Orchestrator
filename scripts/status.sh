@@ -31,6 +31,12 @@ if [ -z "$IDPK_GITHUB_ORG" ]; then
 fi
 ok "GitHub org $IDPK_GITHUB_ORG, claims in https://github.com/$IDPK_GITHUB_ORG/$IDPK_INSTANCES_REPO"
 
+if [ -f .idpk-age.key ]; then
+	ok "Installation's age key in .idpk-age.key (back it up: it decrypts $IDPK_INSTANCES_REPO/secrets/)"
+else
+	warn "No age key in .idpk-age.key: run make secrets-init"
+fi
+
 if ! kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
 	fail "No cluster: run make up"
 	exit 1

@@ -1,13 +1,14 @@
-# Wave -1: read-only identity for the portal's Kubernetes plugin
+# Wave -3: read-only identity for the portal's Kubernetes plugin
 # (platform/backstage-reader/). Independent of Crossplane: RBAC rules may
-# name API groups that don't exist yet.
+# name API groups that don't exist yet. Early because it owns the
+# backstage-system Namespace, where the portal's SopsSecret goes (wave -2).
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
   name: backstage-reader
   namespace: argocd
   annotations:
-    argocd.argoproj.io/sync-wave: "-1"
+    argocd.argoproj.io/sync-wave: "-3"
 spec:
   project: default
   source:

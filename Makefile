@@ -50,7 +50,7 @@ GITOPS_REVISION ?= main
 	postgres-server-install postgres-server-uninstall \
 	openbao-server-install openbao-server-uninstall \
 	compositions-apply compositions-delete \
-	try-postgres-database try-postgres-server try-tenant try-openbao local-up local-down \
+	try-postgres-database try-postgres-server try-tenant try-openbao secrets-init sops-age-secret gitops-bootstrap-secrets portal-token-secret local-up local-down \
 	postgres-bootstrap-secrets openbao-bootstrap-secrets bootstrap-secrets \
 	argocd-install gitops-root-apply gitops-wait local-up-gitops \
 	backstage-reader-apply backstage-token \
@@ -363,18 +363,26 @@ try-gateway:
 # The portal's credentials: the GitHub token its catalog reads the org with
 # (GITHUB_TOKEN, or your gh CLI token), and the OAuth App from .idpk.env.
 # A bootstrap Secret like the others: never in Git. Not echoed.
-portal-secret: require-config
+portal-secret: require-config portal-token-secret
+	@kubectl create secret generic portal-secrets --namespace backstage-system \
+		--from-literal=AUTH_GITHUB_CLIENT_ID="$$AUTH_GITHUB_CLIENT_ID" \
+		--from-literal=AUTH_GITHUB_CLIENT_SECRET="$$AUTH_GITHUB_CLIENT_SECRET" \
+		--dry-run=client -o yaml | kubectl apply -f - >/dev/null && \
+	echo "secret/portal-secrets configured"
+
+# The token the portal's catalog reads the org with: GITHUB_TOKEN, or your
+# own gh token. Never in a repository, so not in the SOPS secrets either
+# (portal#19 replaces it with a GitHub App).
+portal-token-secret:
 	@kubectl create namespace backstage-system --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 	@token="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null)}"; \
 	if [ -z "$$token" ]; then \
 		echo "No GitHub token for the portal: run 'gh auth login', or set GITHUB_TOKEN."; exit 1; \
 	fi; \
-	kubectl create secret generic portal-secrets --namespace backstage-system \
+	kubectl create secret generic portal-github-token --namespace backstage-system \
 		--from-literal=GITHUB_TOKEN="$$token" \
-		--from-literal=AUTH_GITHUB_CLIENT_ID="$$AUTH_GITHUB_CLIENT_ID" \
-		--from-literal=AUTH_GITHUB_CLIENT_SECRET="$$AUTH_GITHUB_CLIENT_SECRET" \
 		--dry-run=client -o yaml | kubectl apply -f - >/dev/null && \
-	echo "secret/portal-secrets configured"
+	echo "secret/portal-github-token configured"
 
 # --- Single sign-on with Dex (see docs/sso.md) ---
 
@@ -607,6 +615,32 @@ local-up: kind-up crossplane-install providers-apply postgres-server-install ope
 
 bootstrap-secrets: postgres-bootstrap-secrets openbao-bootstrap-secrets local-ca-secret portal-secret dex-secret
 
+# The GitOps flow's imperative secrets (#81): everything else comes from the
+# installation's SOPS-encrypted secrets/ in its instances repository
+# (make secrets-init). The age key that decrypts them; the local CA, per
+# machine (local profile); the portal's GitHub token (portal#19).
+gitops-bootstrap-secrets: sops-age-secret local-ca-secret portal-token-secret
+
+# Writes the installation's secrets, encrypted, to its instances repository
+# (scripts/secrets-init.sh). Run by make setup; again after changing an OAuth
+# App in .idpk.env. Keeps every existing value.
+secrets-init: require-config
+	@./scripts/secrets-init.sh
+
+# The installation's age private key, for sops-secrets-operator: from
+# .idpk-age.key (make secrets-init), or IDPK_AGE_KEY (CI). Not printed.
+sops-age-secret:
+	kubectl create namespace sops-secrets-operator --dry-run=client -o yaml | kubectl apply -f -
+	@if [ -f .idpk-age.key ]; then \
+		kubectl create secret generic sops-age-key --namespace sops-secrets-operator \
+			--from-file=key=.idpk-age.key --dry-run=client -o yaml | kubectl apply -f -; \
+	elif [ -n "$$IDPK_AGE_KEY" ]; then \
+		printf '%s\n' "$$IDPK_AGE_KEY" | kubectl create secret generic sops-age-key --namespace sops-secrets-operator \
+			--from-file=key=/dev/stdin --dry-run=client -o yaml | kubectl apply -f -; \
+	else \
+		echo "No age key: run make secrets-init (or set IDPK_AGE_KEY)."; exit 1; \
+	fi
+
 # --timeout 10m: helm's default 5m was hit in CI while the kind node was
 # still pulling Argo CD's images. The redis ImagePullBackOff seen there turned
 # out to be ECR Public rate limiting (429), fixed in bootstrap/argocd/values.yaml;
@@ -652,9 +686,13 @@ gitops-wait:
 	@# Application OutOfSync, and still Healthy.
 	kubectl wait application/instances -n $(ARGOCD_NAMESPACE) \
 		--for=jsonpath='{.status.sync.status}'=Synced --timeout=300s
+	@# Same for the installation's secrets: a Namespace owned by two
+	@# Applications left installation-secrets OutOfSync and Healthy (#81).
+	kubectl wait application/installation-secrets -n $(ARGOCD_NAMESPACE) \
+		--for=jsonpath='{.status.sync.status}'=Synced --timeout=300s
 	kubectl get applications -n $(ARGOCD_NAMESPACE)
 
-local-up-gitops: require-config kind-up argocd-install bootstrap-secrets gitops-root-apply gitops-wait
+local-up-gitops: require-config kind-up argocd-install gitops-bootstrap-secrets gitops-root-apply gitops-wait
 	@echo "Local cluster '$(CLUSTER_NAME)' is ready, bootstrapped by Argo CD from $(GITOPS_REPO_URL)@$(GITOPS_REVISION)."
 
 local-down: kind-down

@@ -106,6 +106,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
+      # The demo installation's age key: decrypts idPlatformKit/instances'
+      # secrets/ (#81). Not available to pull requests from forks.
+      IDPK_AGE_KEY: ${{ secrets.IDPK_AGE_KEY }}
       GITOPS_REPO_URL: https://github.com/${{ github.event.pull_request.head.repo.full_name || github.repository }}.git
       GITOPS_REVISION: ${{ github.head_ref || github.ref_name }}
     steps:
