@@ -34,7 +34,7 @@ That policy lists what provider-vault does: tenant namespaces, and in each one t
 
 ## The unseal key
 
-`make bootstrap-secrets` (`openbao-bootstrap-secrets`) creates `openbao-unseal` once, from `openssl rand 32`, and never replaces it: OpenBao's data is encrypted with it. It isn't printed.
+`openbao-unseal` holds 32 random bytes, created once and never replaced: OpenBao's data is encrypted with it. It isn't printed. In an installation (`make up`), it's in the instances repository's SOPS-encrypted `secrets/` ([secrets.md](secrets.md)); in the compositions-only flow, `make openbao-bootstrap-secrets` creates it.
 
 Locally the key is a Secret **in the same cluster** as the data it protects, so it protects no more than that Secret does: anyone who can read Secrets in `openbao-system` (cluster admins, break-glass) can unseal a copy of the volume. What it removes is the root token and the manual unseal. In the cloud, the `seal` stanza points at the cloud's KMS instead ([#38](https://github.com/idPlatformKit/Orchestrator/issues/38)), and the key never leaves it.
 

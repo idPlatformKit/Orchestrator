@@ -45,20 +45,11 @@ The root Application `platform` renders `bootstrap/apps/` (the "app of apps" pat
 
 Chart versions are pinned in `bootstrap/apps/values.yaml` and in the Makefile (`CROSSPLANE_VERSION`, `POSTGRES_CHART_VERSION`, `OPENBAO_CHART_VERSION`, `ESO_CHART_VERSION`, `CERT_MANAGER_CHART_VERSION`, `ENVOY_GATEWAY_CHART_VERSION`). Keep both in sync.
 
-## Bootstrap Secrets: deliberately not in Git
+## The installation's secrets: encrypted, in its instances repository
 
-Six Secrets hold dev-default credentials or the installation's own and are created by `make bootstrap-secrets` before Argo CD syncs anything, exactly as the local flow does:
+Since [#81](https://github.com/idPlatformKit/Orchestrator/issues/81), the platform's Secrets come from the installation's instances repository, `secrets/`, SOPS-encrypted: the `installation-secrets` Application (wave -2) syncs them and sops-secrets-operator (wave -3) decrypts them. Three stay imperative, applied by `make up` before Argo CD syncs (`gitops-bootstrap-secrets`): the age key that decrypts the rest, the local CA (per machine) and the portal's GitHub token (the installer's own, until [portal#19](https://github.com/idPlatformKit/portal/issues/19)). The table, the threat model and the migration are in [secrets.md](secrets.md).
 
-| Secret | Namespace | Read by |
-|---|---|---|
-| `postgres-server-auth` | `postgres-system` | Postgres chart (`auth.existingSecret`) |
-| `postgres-admin-conn` | `postgres-system` | provider-sql `ClusterProviderConfig` |
-| `openbao-unseal` | `openbao-system` | OpenBao's `static` seal: 32 random bytes, created once and never replaced ([openbao.md](openbao.md)) |
-| `idplatformkit-local-ca` | `cert-manager` | cert-manager's local CA `ClusterIssuer`. The key pair is generated once on the host (`.local-ca/`, git-ignored), see [gateway.md](gateway.md) |
-| `portal-secrets` | `backstage-system` | The portal: your OAuth App (from `.idpk.env`) and the GitHub token its catalog reads the org with (your `gh` token, or `GITHUB_TOKEN`) |
-| `dex-secrets` | `dex` | Dex: the org, its own OAuth App (from `.idpk.env`), and the Argo CD and OpenBao client secrets, generated once. The same client secrets are in `dex-argocd` (`argocd`) and `openbao-oidc` (`openbao-system`) |
-
-This imperative step is a bootstrap stopgap: External Secrets Operator delivers *tenant* secrets, but the platform's own bootstrap credentials still have to exist before anything, ESO included, can run. The values are the same fixed local credentials as in the Makefile and are only meant for kind.
+The compositions-only flow (`make local-up`) has no installation and still creates generated dev Secrets with `make bootstrap-secrets`.
 
 ## What was actually observed, gotchas included
 

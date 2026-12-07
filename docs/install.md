@@ -12,7 +12,7 @@ Then open **https://portal.127.0.0.1.nip.io** and sign in with GitHub.
 
 ## What you need
 
-- Docker running (Docker Desktop, OrbStack, Colima…), `kind` v0.32 or later, `kubectl`, `helm`, `openssl`, `git`, `curl`, and the GitHub CLI `gh`, signed in. Optional: [kubelogin](https://github.com/int128/kubelogin), for kubectl as yourself (`make kubeconfig-sso`).
+- Docker running (Docker Desktop, OrbStack, Colima…), `kind` v0.32 or later, `kubectl`, `helm`, `openssl`, `git`, `curl`, `sops`, `age`, `yq` (`brew install sops age yq`), and the GitHub CLI `gh`, signed in. Optional: [kubelogin](https://github.com/int128/kubelogin), for kubectl as yourself (`make kubeconfig-sso`).
 - Host ports 80 and 443 free: the platform serves `https://<name>.127.0.0.1.nip.io` there, on `127.0.0.1` only. Another domain that resolves to `127.0.0.1` works too: `IDPK_DOMAIN=localtest.me make setup` ([gateway.md](gateway.md#the-domain)).
 - A **GitHub org** you own, with **at least one team**. A free org is enough: create one at https://github.com/account/organizations/new. Use a test org if you're only trying IdPlatformKit.
 
@@ -39,9 +39,11 @@ An interactive script (`scripts/setup.sh`), safe to re-run: it offers to keep wh
 
 It writes everything to **`.idpk.env`**: git-ignored, readable by you only (`600`), and read by the Makefile.
 
+Last, it writes the installation's secrets, SOPS-encrypted, to your instances repository (`secrets/`, one commit per file), and creates the age key that decrypts them, **`.idpk-age.key`**: git-ignored, and the one thing to back up. See [secrets.md](secrets.md).
+
 ## `make up`
 
-Creates the kind cluster, installs Argo CD and the bootstrap Secrets, then lets Argo CD install everything else from Git and sync **your** instances repository. At the end it runs `make status`:
+Creates the kind cluster, installs Argo CD and the few imperative Secrets (the age key, the local CA, the portal's GitHub token), then lets Argo CD install everything else from Git and sync **your** instances repository. At the end it runs `make status`:
 
 ```
 IdPlatformKit status
@@ -72,9 +74,9 @@ Without a configuration, `make up` stops with "run make setup first": nothing fa
 | Value | Used by |
 |---|---|
 | `IDPK_GITHUB_ORG`, `IDPK_INSTANCES_REPO` | The root Application's values (`bootstrap/root-app.yaml`): the `instances` Application syncs `https://github.com/<org>/<repo>.git`, the `portal` Application passes them to the portal |
-| `AUTH_GITHUB_CLIENT_ID`, `AUTH_GITHUB_CLIENT_SECRET` | The `portal-secrets` bootstrap Secret (`make portal-secret`), never in Git |
-| `DEX_GITHUB_CLIENT_ID`, `DEX_GITHUB_CLIENT_SECRET` | The `dex-secrets` bootstrap Secret (`make dex-secret`), never in Git |
-| Your `gh` token (or `GITHUB_TOKEN`) | Same Secret: the portal's catalog imports the org's members and teams with it |
+| `AUTH_GITHUB_CLIENT_ID`, `AUTH_GITHUB_CLIENT_SECRET` | `portal-secrets`, encrypted in your instances repository's `secrets/` ([secrets.md](secrets.md)) |
+| `DEX_GITHUB_CLIENT_ID`, `DEX_GITHUB_CLIENT_SECRET` | `dex-secrets`, encrypted the same way |
+| Your `gh` token (or `GITHUB_TOKEN`) | `portal-github-token`, created by `make up`, never in Git: the portal's catalog imports the org's members and teams with it |
 
 The portal runs in the cluster from the published image `ghcr.io/idplatformkit/portal`, through the `platform/portal/` chart, used by both install flows. Nothing in the portal names an org: see its [README](https://github.com/idPlatformKit/portal#one-installation-one-org).
 
