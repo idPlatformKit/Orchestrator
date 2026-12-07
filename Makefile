@@ -37,7 +37,6 @@ POSTGRES_ADMIN_PASSWORD ?= postgres-local-dev
 
 OPENBAO_NAMESPACE ?= openbao-system
 OPENBAO_RELEASE ?= openbao
-OPENBAO_DEV_ROOT_TOKEN ?= root-local-dev
 
 ARGOCD_NAMESPACE ?= argocd
 ARGOCD_CHART_VERSION ?= 10.11.1
@@ -51,7 +50,7 @@ GITOPS_REVISION ?= main
 	postgres-server-install postgres-server-uninstall \
 	openbao-server-install openbao-server-uninstall \
 	compositions-apply compositions-delete \
-	try-postgres-database try-postgres-server try-tenant local-up local-down \
+	try-postgres-database try-postgres-server try-tenant try-openbao local-up local-down \
 	postgres-bootstrap-secrets openbao-bootstrap-secrets bootstrap-secrets \
 	argocd-install gitops-root-apply gitops-wait local-up-gitops \
 	backstage-reader-apply backstage-token \
@@ -144,8 +143,10 @@ providers-apply:
 		function.pkg.crossplane.io/function-app
 	kubectl apply -f providers/postgres-providerconfig.yaml
 
-# The Vault ClusterProviderConfig needs the openbao-creds Secret and a
-# reachable OpenBao server, so it can only run after openbao-server-install
+# The Vault ClusterProviderConfig needs a reachable, initialized OpenBao
+# server (it signs in with provider-vault's ServiceAccount, through the
+# kubernetes auth method OpenBao sets up on first start), so it can only run
+# after openbao-server-install
 # (not part of providers-apply). It has no Healthy/Ready condition to wait
 # on -- connectivity/credential errors only surface on resources that use it
 # (e.g. a Tenant's VaultNamespace), so this just applies it.
@@ -184,9 +185,9 @@ postgres-bootstrap-secrets:
 postgres-server-uninstall:
 	helm uninstall $(POSTGRES_RELEASE) --namespace $(POSTGRES_NAMESPACE)
 
-# Shared, local-dev-only OpenBao server (dev mode: in-memory, auto-unsealed,
-# fixed root token -- see platform/openbao-server/values.yaml) that
-# provider-vault manages per-tenant Namespaces/Mounts/Policies against.
+# Shared OpenBao server (see platform/openbao-server/values.yaml) that
+# provider-vault manages per-tenant Namespaces/Mounts/Policies against. It
+# initializes itself on first start and has no root token; single replica.
 openbao-server-install: openbao-bootstrap-secrets
 	helm repo add openbao https://openbao.github.io/openbao-helm --force-update
 	helm repo update openbao
@@ -194,17 +195,20 @@ openbao-server-install: openbao-bootstrap-secrets
 		--namespace $(OPENBAO_NAMESPACE) \
 		--version $(OPENBAO_CHART_VERSION) \
 		--values platform/openbao-server/values.yaml \
-		--set server.dev.devRootToken=$(OPENBAO_DEV_ROOT_TOKEN) \
 		--wait
 
-# The token provider-vault's ClusterProviderConfig authenticates with. In
-# dev mode it is the fixed root token set in platform/openbao-server/values.yaml.
+# The key OpenBao unseals itself with (static seal): 32 random bytes,
+# created once and never replaced, since the data on OpenBao's volume is
+# encrypted with it. Not printed. In the cloud, the cloud's KMS replaces it.
 openbao-bootstrap-secrets:
 	kubectl create namespace $(OPENBAO_NAMESPACE) --dry-run=client -o yaml | kubectl apply -f -
-	kubectl create secret generic openbao-creds \
-		--namespace $(OPENBAO_NAMESPACE) \
-		--from-literal=credentials='{"token_name":"orchestrator-local","token":"$(OPENBAO_DEV_ROOT_TOKEN)"}' \
-		--dry-run=client -o yaml | kubectl apply -f -
+	@if kubectl get secret openbao-unseal -n $(OPENBAO_NAMESPACE) >/dev/null 2>&1; then \
+		echo "openbao-unseal exists, kept"; \
+	else \
+		key=$$(mktemp) && openssl rand 32 > "$$key" && \
+		kubectl create secret generic openbao-unseal --namespace $(OPENBAO_NAMESPACE) \
+			--from-file=key="$$key"; status=$$?; rm -f "$$key"; exit $$status; \
+	fi
 
 openbao-server-uninstall:
 	helm uninstall $(OPENBAO_RELEASE) --namespace $(OPENBAO_NAMESPACE)
@@ -553,6 +557,11 @@ try-tenant:
 	kubectl apply -f examples/tenant.yaml
 	kubectl wait --for=condition=Ready --timeout=180s -f examples/tenant.yaml
 	./scripts/try-tenant.sh
+
+# OpenBao keeps its data across a restart and unseals itself, with no root
+# token (#79). Needs make try-tenant. Restarts OpenBao's pod.
+try-openbao:
+	./scripts/try-openbao.sh
 
 # The App platform API (#24): unit tests of its function, a local render
 # without a cluster (ENV=prod, DB_READY=false), and the hello demo app
