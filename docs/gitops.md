@@ -53,7 +53,7 @@ Six Secrets hold dev-default credentials or the installation's own and are creat
 |---|---|---|
 | `postgres-server-auth` | `postgres-system` | Postgres chart (`auth.existingSecret`) |
 | `postgres-admin-conn` | `postgres-system` | provider-sql `ClusterProviderConfig` |
-| `openbao-creds` | `openbao-system` | provider-vault `ClusterProviderConfig` |
+| `openbao-unseal` | `openbao-system` | OpenBao's `static` seal: 32 random bytes, created once and never replaced ([openbao.md](openbao.md)) |
 | `idplatformkit-local-ca` | `cert-manager` | cert-manager's local CA `ClusterIssuer`. The key pair is generated once on the host (`.local-ca/`, git-ignored), see [gateway.md](gateway.md) |
 | `portal-secrets` | `backstage-system` | The portal: your OAuth App (from `.idpk.env`) and the GitHub token its catalog reads the org with (your `gh` token, or `GITHUB_TOKEN`) |
 | `dex-secrets` | `dex` | Dex: the org, its own OAuth App (from `.idpk.env`), and the Argo CD and OpenBao client secrets, generated once. The same client secrets are in `dex-argocd` (`argocd`) and `openbao-oidc` (`openbao-system`) |

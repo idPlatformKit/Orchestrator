@@ -8,9 +8,12 @@ cd "$(dirname "$0")/.."
 tenant=demo-team
 openbao_ns=${OPENBAO_NAMESPACE:-openbao-system}
 openbao_pod=${OPENBAO_RELEASE:-openbao}-0
-token=${OPENBAO_DEV_ROOT_TOKEN:-root-local-dev}
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
+bao() { kubectl exec -i -n "$openbao_ns" "$openbao_pod" -- env BAO_NAMESPACE="$tenant" "$@"; }
+# There is no root token: the script signs in like the environment's
+# workloads, with the ServiceAccount its role is bound to.
+login() { bao bao write -field=token auth/kubernetes/login role="$1" jwt="$(kubectl create token demo-app -n "$tenant-$1" --duration=10m)"; }
 
 for env in staging prod; do
   ns=$tenant-$env
@@ -22,11 +25,9 @@ for env in staging prod; do
   kubectl get serviceaccount demo-app -n "$ns"
   kubectl get secretstore openbao -n "$ns"
 
-  # A different value per environment, written with the dev root token into
-  # the environment's mount of the tenant's OpenBao namespace.
-  kubectl exec -n "$openbao_ns" "$openbao_pod" -- \
-    env BAO_TOKEN="$token" BAO_NAMESPACE="$tenant" \
-    bao kv put "$env/db-credentials" password="from-openbao-$env" >/dev/null
+  # A different value per environment, written into the environment's
+  # mount of the tenant's OpenBao namespace with that environment's identity.
+  bao env BAO_TOKEN="$(login "$env")" bao kv put "$env/db-credentials" password="from-openbao-$env" >/dev/null
   sed "s/namespace: $tenant-staging/namespace: $ns/" examples/tenant-external-secret.yaml | kubectl apply -f -
   kubectl wait --for=condition=Ready --timeout=60s externalsecret/db-credentials -n "$ns"
   got=$(kubectl get secret db-credentials -n "$ns" -o jsonpath='{.data.password}' | base64 -d)
@@ -36,9 +37,8 @@ done
 
 # Isolation in OpenBao itself, with staging's identity: its token can't
 # read prod's mount, and it can't log in with prod's role.
-bao() { kubectl exec -i -n "$openbao_ns" "$openbao_pod" -- env BAO_NAMESPACE="$tenant" "$@"; }
 jwt=$(kubectl create token demo-app -n "$tenant-staging" --duration=10m)
-staging_token=$(bao bao write -field=token auth/kubernetes/login role=staging jwt="$jwt")
+staging_token=$(login staging)
 if out=$(bao env BAO_TOKEN="$staging_token" bao kv get prod/db-credentials 2>&1); then
   fail "staging's identity read prod's secret"
 fi

@@ -75,7 +75,7 @@ printf '  Portal    https://portal.%s   sign in with GitHub (a member of %s)\n' 
 if kubectl get namespace argocd >/dev/null 2>&1; then
 	printf '  Argo CD   https://argocd.%s   Log in via GitHub\n' "$DOMAIN"
 fi
-printf '  OpenBao   https://openbao.%s/ui   OIDC: role admin, or tenant-<name> (or token root-local-dev)\n' "$DOMAIN"
+printf '  OpenBao   https://openbao.%s/ui   OIDC: role admin, or tenant-<name>\n' "$DOMAIN"
 if kubectl config get-contexts idpk-sso >/dev/null 2>&1; then
 	printf '  kubectl   kubectl --context idpk-sso   as yourself, through Dex\n'
 else

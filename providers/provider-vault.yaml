@@ -4,3 +4,17 @@ metadata:
   name: provider-vault
 spec:
   package: xpkg.upbound.io/upbound/provider-vault:v4.0.4
+  runtimeConfigRef:
+    name: provider-vault
+---
+# A fixed ServiceAccount name: OpenBao's `crossplane` Kubernetes auth role
+# (platform/openbao-server/values.yaml) is bound to it. Crossplane would
+# otherwise name it after the provider's revision.
+apiVersion: pkg.crossplane.io/v1beta1
+kind: DeploymentRuntimeConfig
+metadata:
+  name: provider-vault
+spec:
+  serviceAccountTemplate:
+    metadata:
+      name: provider-vault

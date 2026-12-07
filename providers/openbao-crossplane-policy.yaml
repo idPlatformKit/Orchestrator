@@ -1,0 +1,76 @@
+# What provider-vault may do in OpenBao (#79): create tenant namespaces and,
+# inside them, the kubernetes auth method, mounts and policies; in the root
+# namespace, the oidc sign-in and its policies. `+` is any one tenant
+# namespace.
+#
+# OpenBao's self-initialization (platform/openbao-server/values.yaml) only
+# lets provider-vault write this policy; provider-vault then applies it
+# here, and OpenBao evaluates policies by name on each request, so its token
+# gains these rights right away. Changing this file changes the policy.
+#
+# In effect provider-vault is an admin of OpenBao: it writes policies and
+# the roles that grant them (platform-admin included).
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: crossplane
+  namespace: openbao-system
+  annotations:
+    crossplane.io/external-name: crossplane
+spec:
+  # Never deleted: without it, provider-vault couldn't sign in anymore.
+  managementPolicies: ["Observe", "Create", "Update", "LateInitialize"]
+  forProvider:
+    name: crossplane
+    policy: |
+      path "sys/policies/acl/*" {
+        capabilities = ["create", "read", "update", "patch", "delete", "list"]
+      }
+      path "auth/token/create" {
+        capabilities = ["update"]
+      }
+      path "sys/namespaces/*" {
+        capabilities = ["create", "read", "update", "patch", "delete", "list"]
+      }
+      path "sys/auth" {
+        capabilities = ["read"]
+      }
+      path "sys/auth/oidc" {
+        capabilities = ["create", "read", "update", "delete", "sudo"]
+      }
+      path "sys/mounts/auth/oidc" {
+        capabilities = ["read", "update", "sudo"]
+      }
+      path "sys/mounts/auth/oidc/*" {
+        capabilities = ["read", "update", "sudo"]
+      }
+      path "auth/oidc/*" {
+        capabilities = ["create", "read", "update", "patch", "delete", "list"]
+      }
+      path "+/sys/auth" {
+        capabilities = ["read"]
+      }
+      path "+/sys/auth/kubernetes" {
+        capabilities = ["create", "read", "update", "delete", "sudo"]
+      }
+      path "+/sys/mounts/auth/kubernetes" {
+        capabilities = ["read", "update", "sudo"]
+      }
+      path "+/sys/mounts/auth/kubernetes/*" {
+        capabilities = ["read", "update", "sudo"]
+      }
+      path "+/auth/kubernetes/*" {
+        capabilities = ["create", "read", "update", "patch", "delete", "list"]
+      }
+      path "+/sys/mounts" {
+        capabilities = ["read"]
+      }
+      path "+/sys/mounts/*" {
+        capabilities = ["create", "read", "update", "delete"]
+      }
+      path "+/sys/policies/acl/*" {
+        capabilities = ["create", "read", "update", "patch", "delete", "list"]
+      }
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: vault-local

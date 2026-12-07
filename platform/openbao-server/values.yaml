@@ -1,28 +1,122 @@
-# OpenBao chart values for the shared, local-dev-only OpenBao server that
-# provider-vault manages per-tenant Namespaces/Mounts/Policies against.
+# OpenBao chart values for the shared OpenBao server that provider-vault
+# manages per-tenant Namespaces/Mounts/Policies against.
 # OpenBao (not Vault) because it ships real Namespaces -- genuine per-tenant
 # isolation -- free in its community edition; Vault gates that behind
 # Enterprise.
-# Not for production use: dev mode (in-memory, auto-unsealed, fixed root
-# token), single replica, no sidecar injector.
+#
+# No root token, ever (#79): OpenBao initializes itself on first start from
+# the `initialize` stanzas below, then revokes the root token it used. It
+# unseals itself with a static key (the openbao-unseal Secret, created once
+# by `make openbao-bootstrap-secrets`) and keeps its data in integrated Raft
+# storage on a PVC. Still one replica, no HA: see docs/openbao.md.
 injector:
   enabled: false
 
 server:
-  dev:
+  standalone:
     enabled: true
-    devRootToken: root-local-dev
+    # HCL, not JSON: the JSON form of `initialize` doesn't parse in 2.7.1
+    # (openbao/openbao#4202).
+    config: |
+      ui = true
+
+      listener "tcp" {
+        tls_disable = 1
+        address = "[::]:8200"
+        cluster_address = "[::]:8201"
+      }
+
+      storage "raft" {
+        path = "/openbao/data"
+      }
+
+      # Locally the key is a Secret in the same cluster: it protects no
+      # more than that Secret does. In the cloud, the cloud's KMS takes its
+      # place (gcpckms, awskms...), the rest stays the same.
+      seal "static" {
+        current_key_id = "idpk-local-1"
+        current_key = "file:///openbao/unseal/key"
+      }
+
+      # Runs once, on empty storage, with a root token OpenBao revokes
+      # right after. Changing it later does nothing on an initialized server.
+      initialize "kubernetes" {
+        request "enable-kubernetes-auth" {
+          operation = "create"
+          path = "sys/auth/kubernetes"
+          data = {
+            type = "kubernetes"
+            description = "Platform components, signed in with their ServiceAccount"
+          }
+        }
+        # OpenBao runs in the cluster: it reviews tokens with its own
+        # ServiceAccount (system:auth-delegator, server.authDelegator).
+        request "configure-kubernetes-auth" {
+          operation = "create"
+          path = "auth/kubernetes/config"
+          data = {
+            kubernetes_host = "https://kubernetes.default.svc"
+          }
+        }
+      }
+
+      # provider-vault configures OpenBao. Its policy here only lets it
+      # write that same policy: the real one is a managed resource in Git
+      # (providers/openbao-crossplane-policy.yaml), applied by provider-vault
+      # itself, so it changes with a commit. Self-initialization never runs
+      # again on an initialized server.
+      initialize "crossplane" {
+        request "crossplane-policy" {
+          operation = "create"
+          path = "sys/policies/acl/crossplane"
+          data = {
+            policy = <<-EOP
+              path "sys/policies/acl/crossplane" {
+                capabilities = ["create", "read", "update"]
+              }
+              # The Terraform provider works with a child token.
+              path "auth/token/create" {
+                capabilities = ["update"]
+              }
+            EOP
+          }
+        }
+        request "crossplane-role" {
+          operation = "create"
+          path = "auth/kubernetes/role/crossplane"
+          data = {
+            bound_service_account_names = ["provider-vault"]
+            bound_service_account_namespaces = ["crossplane-system"]
+            token_policies = ["crossplane"]
+            token_ttl = "1h"
+          }
+        }
+      }
+
+  dataStorage:
+    enabled: true
+    size: 1Gi
+
+  # The static seal key, raw 32 bytes.
+  volumes:
+    - name: idpk-local-ca
+      configMap:
+        name: idpk-local-ca
+    - name: unseal
+      secret:
+        secretName: openbao-unseal
+        defaultMode: 0400
+  volumeMounts:
+    - name: idpk-local-ca
+      mountPath: /etc/idpk
+      readOnly: true
+    - name: unseal
+      mountPath: /openbao/unseal
+      readOnly: true
+
   # Sign-in through Dex (platform/openbao-sso/): OpenBao fetches Dex's
   # discovery document at https://dex.<domain> and must trust the
   # local CA. The idpk-local-ca ConfigMap (public certificate only) is created
   # by `make local-ca-secret`.
   extraEnvironmentVars:
     SSL_CERT_FILE: /etc/idpk/ca.crt
-  volumes:
-    - name: idpk-local-ca
-      configMap:
-        name: idpk-local-ca
-  volumeMounts:
-    - name: idpk-local-ca
-      mountPath: /etc/idpk
-      readOnly: true

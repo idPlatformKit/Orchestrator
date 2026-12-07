@@ -82,6 +82,7 @@ Full rationale in [docs/architecture.md](docs/architecture.md).
 - ✅ Install on your own GitHub org in two commands (`make setup`, `make up`), with the portal running in the cluster. Verified end to end on a second org ([#45](https://github.com/idPlatformKit/Orchestrator/issues/45))
 - ✅ Single sign-on with Dex: GitHub teams of the installation's org as groups for Argo CD, kubectl and OpenBao (`platform-admins`, and each tenant's team on its own namespace and secrets) ([#28](https://github.com/idPlatformKit/Orchestrator/issues/28), [docs/sso.md](docs/sso.md))
 - ✅ Dedicated identities for agents (read-only, expiring), CI (GitHub Actions OIDC, no stored kubeconfig) and break-glass (one hour, audited); no long-lived tokens, no shared Argo CD admin ([#29](https://github.com/idPlatformKit/Orchestrator/issues/29), [docs/access.md](docs/access.md))
+- ✅ OpenBao with no root token: it initializes itself, unseals itself (a static key locally, the cloud's KMS later) and keeps its data across a restart; provider-vault signs in with its ServiceAccount, under a policy kept in Git ([#79](https://github.com/idPlatformKit/Orchestrator/issues/79), [docs/openbao.md](docs/openbao.md))
 - ✅ HTTPS entry point: Gateway API (Envoy Gateway), cert-manager with a local CA, `https://<name>.127.0.0.1.nip.io` for OpenBao and Argo CD, end-to-end tested in CI ([#27](https://github.com/idPlatformKit/Orchestrator/issues/27))
 - ✅ Tenant guardrails: Pod Security Admission (baseline) and Kyverno (resources required on workloads, every pod labelled with its owner team), end-to-end tested in CI ([#8](https://github.com/idPlatformKit/Orchestrator/issues/8), [docs/guardrails.md](docs/guardrails.md))
 - ✅ Staging and prod per tenant: a namespace per environment, read-only for the team in prod, Pod Security restricted, images by digest and at least 2 replicas in prod, separate OpenBao secrets, end-to-end tested in CI ([#63](https://github.com/idPlatformKit/Orchestrator/issues/63), [docs/environments.md](docs/environments.md))
@@ -89,7 +90,7 @@ Full rationale in [docs/architecture.md](docs/architecture.md).
 - ✅ From an app's repository to prod: [app-template-go](https://github.com/idPlatformKit/app-template-go), a Go REST API skeleton whose CI builds the image once and opens the deployment pull request to staging on the instances repository, then promotes the same digest to prod, through a deployer GitHub App. The portal's New app template creates the repository, configured. Verified end to end with `idpk-test/hello-go` and `idpk-test/notes` ([docs/compositions/app.md](docs/compositions/app.md#from-an-apps-repository-to-prod))
 - ✅ Local inner loop: [`idpk dev`](https://github.com/idPlatformKit/idpk) runs an app's services from its `app.yaml` in containers, and the app with the same environment variables as in the cluster, resolved by the same code as the composition function
 
-Backing services (Postgres, OpenBao) run in single-replica dev mode with fixed local credentials. **This is a reference implementation, not production-ready.**
+Backing services run as single replicas: Postgres with a fixed local admin password; OpenBao with no root token, auto-unsealed, persistent ([docs/openbao.md](docs/openbao.md)). **This is a reference implementation, not production-ready.**
 
 ## Roadmap
 

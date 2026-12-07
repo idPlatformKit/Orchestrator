@@ -74,4 +74,4 @@ On kind (Kubernetes 1.36), fresh `make up` from this change:
 ## What remains shared, and why
 
 - **The kind cluster's admin certificate** (`kind-idplatformkit-local` in your kubeconfig) is the cluster owner's key, on their own machine: it creates the cluster and issues break-glass certificates. On a real cluster, it would be kept offline.
-- **OpenBao's root token, `root-local-dev`**: dev mode requires one. The platform uses it to configure OpenBao (provider-vault), and `make try-tenant` to write a test secret. People sign in through Dex instead. A prod-like OpenBao, without a fixed root token, is M11 (#37).
+- **OpenBao has no root token anymore** ([#79](https://github.com/idPlatformKit/Orchestrator/issues/79), [openbao.md](openbao.md)): it initializes itself and revokes the one it used. provider-vault signs in with its ServiceAccount; people through Dex. What's shared instead is OpenBao's **unseal key**, the `openbao-unseal` Secret: anyone who can read Secrets in `openbao-system` can decrypt a copy of OpenBao's volume. In the cloud, the cloud's KMS holds it.

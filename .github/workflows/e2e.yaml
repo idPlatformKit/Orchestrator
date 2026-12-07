@@ -64,6 +64,9 @@ jobs:
       - name: Tenant composition
         run: make try-tenant
 
+      - name: OpenBao (no root token, data across a restart)
+        run: make try-openbao
+
       - name: Tenant guardrails (Pod Security Admission, Kyverno)
         run: make try-guardrails
 
@@ -128,6 +131,9 @@ jobs:
 
       - name: Tenant composition
         run: make try-tenant
+
+      - name: OpenBao (no root token, data across a restart)
+        run: make try-openbao
 
       - name: Tenant guardrails (Pod Security Admission, Kyverno)
         run: make try-guardrails
