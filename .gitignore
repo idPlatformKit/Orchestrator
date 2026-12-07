@@ -7,3 +7,5 @@
 .idpk/
 # The installation's age key, written by `make secrets-init` (never commit)
 .idpk-age.key
+# OpenTofu working directories (providers); the lock files are committed
+.terraform/

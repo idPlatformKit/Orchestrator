@@ -697,3 +697,48 @@ local-up-gitops: require-config kind-up argocd-install gitops-bootstrap-secrets 
 
 local-down: kind-down
 	@echo "Local cluster '$(CLUSTER_NAME)' deleted."
+
+# --- Cloud profile, GCP (#38, cloud/gcp/README.md) ---------------------------
+# .idpk.env: IDPK_GCP_PROJECT, IDPK_DNS_ZONE, optionally IDPK_GCP_BILLING_ACCOUNT.
+IDPK_GCP_REGION ?= europe-west1
+IDPK_GCP_ZONE ?= europe-west1-b
+IDPK_GCP_STATE_BUCKET ?= $(IDPK_GCP_PROJECT)-idpk-tfstate
+CLOUD_TOFU = tofu -chdir=cloud/gcp/$(1)
+CLOUD_VARS = -var project_id=$(IDPK_GCP_PROJECT) -var region=$(IDPK_GCP_REGION)
+
+.PHONY: require-gcp cloud-state-bucket cloud-foundation cloud-up cloud-down cloud-plan
+
+require-gcp:
+	@[ -n "$(IDPK_GCP_PROJECT)" ] || { echo "Set IDPK_GCP_PROJECT (and IDPK_DNS_ZONE) in .idpk.env: see cloud/gcp/README.md"; exit 1; }
+	@command -v tofu >/dev/null || { echo "tofu is missing (brew install opentofu)"; exit 1; }
+	@command -v gcloud >/dev/null || { echo "gcloud is missing (brew install --cask gcloud-cli)"; exit 1; }
+
+## Creates the bucket holding both stacks' state (once per project).
+cloud-state-bucket: require-gcp
+	@gcloud storage buckets describe gs://$(IDPK_GCP_STATE_BUCKET) --project $(IDPK_GCP_PROJECT) >/dev/null 2>&1 || \
+		gcloud storage buckets create gs://$(IDPK_GCP_STATE_BUCKET) --project $(IDPK_GCP_PROJECT) \
+			--location $(IDPK_GCP_REGION) --uniform-bucket-level-access --public-access-prevention
+	@gcloud storage buckets update gs://$(IDPK_GCP_STATE_BUCKET) --versioning >/dev/null
+
+## The part that stays: DNS zone, OpenBao's KMS key, budget. Prints the name servers to set at the registrar.
+cloud-foundation: cloud-state-bucket
+	@[ -n "$(IDPK_DNS_ZONE)" ] || { echo "Set IDPK_DNS_ZONE in .idpk.env (e.g. idpk.xyz)"; exit 1; }
+	$(call CLOUD_TOFU,foundation) init -input=false -reconfigure -backend-config=bucket=$(IDPK_GCP_STATE_BUCKET)
+	$(call CLOUD_TOFU,foundation) apply $(CLOUD_VARS) -var dns_zone=$(IDPK_DNS_ZONE) \
+		-var billing_account=$(IDPK_GCP_BILLING_ACCOUNT)
+	@$(call CLOUD_TOFU,foundation) output name_servers
+
+cloud-plan: require-gcp
+	$(call CLOUD_TOFU,cluster) init -input=false -reconfigure -backend-config=bucket=$(IDPK_GCP_STATE_BUCKET)
+	$(call CLOUD_TOFU,cluster) plan $(CLOUD_VARS) -var zone=$(IDPK_GCP_ZONE) -var state_bucket=$(IDPK_GCP_STATE_BUCKET)
+
+## The on-demand part: network, GKE, Cloud SQL, workload identity grants. Billed while it exists.
+cloud-up: require-gcp
+	$(call CLOUD_TOFU,cluster) init -input=false -reconfigure -backend-config=bucket=$(IDPK_GCP_STATE_BUCKET)
+	$(call CLOUD_TOFU,cluster) apply $(CLOUD_VARS) -var zone=$(IDPK_GCP_ZONE) -var state_bucket=$(IDPK_GCP_STATE_BUCKET)
+	gcloud container clusters get-credentials idplatformkit --zone $(IDPK_GCP_ZONE) --project $(IDPK_GCP_PROJECT)
+
+## Destroys everything cloud-up created. The foundation stays.
+cloud-down: require-gcp
+	$(call CLOUD_TOFU,cluster) init -input=false -reconfigure -backend-config=bucket=$(IDPK_GCP_STATE_BUCKET)
+	$(call CLOUD_TOFU,cluster) destroy $(CLOUD_VARS) -var zone=$(IDPK_GCP_ZONE) -var state_bucket=$(IDPK_GCP_STATE_BUCKET)
