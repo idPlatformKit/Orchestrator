@@ -17,8 +17,9 @@ spec:
     directory:
       recurse: true
       # .github/: CI. catalog/: Backstage entities describing the tenants,
-      # read by the portal, not Kubernetes objects.
-      exclude: '{.github/**,catalog/**}'
+      # read by the portal, not Kubernetes objects. secrets/: the
+      # installation-secrets Application's, synced earlier (wave -2).
+      exclude: '{.github/**,catalog/**,secrets/**}'
   destination:
     server: https://kubernetes.default.svc
   syncPolicy:

@@ -90,6 +90,9 @@ need kubectl "brew install kubectl, or https://kubernetes.io/docs/tasks/tools/"
 need helm "brew install helm, or https://helm.sh/docs/intro/install/"
 need gh "brew install gh, or https://cli.github.com/"
 need openssl "brew install openssl, or your package manager"
+need sops "brew install sops, or https://github.com/getsops/sops/releases"
+need age-keygen "brew install age, or https://github.com/FiloSottile/age/releases"
+need yq "brew install yq, or https://github.com/mikefarah/yq/releases"
 need git "https://git-scm.com/downloads"
 need curl "your package manager"
 if kubectl oidc-login --help >/dev/null 2>&1; then
@@ -308,8 +311,15 @@ DEX_GITHUB_CLIENT_ID=$DEX_GITHUB_CLIENT_ID
 DEX_GITHUB_CLIENT_SECRET=$DEX_GITHUB_CLIENT_SECRET
 EOF
 
+# --- The installation's secrets --------------------------------------------
+step "Your installation's secrets"
+info "The OAuth Apps and the platform's own credentials go, encrypted with SOPS,"
+info "to $org/$repo/secrets/. The age key that decrypts them stays here: .idpk-age.key."
+./scripts/secrets-init.sh || { fail "Couldn't write the secrets: fix the error above, then run make secrets-init."; exit 1; }
+
 step "Ready"
 ok "Wrote $ENV_FILE"
+ok "Back up .idpk-age.key: without it, the platform can't read its secrets."
 printf '\nNext:\n'
 printf '  %smake up%s            builds the platform on kind (about 5 minutes)\n' "$bold" "$reset"
 printf '  %smake local-ca-trust%s  once per machine, so your browser trusts the platform (sudo)\n' "$bold" "$reset"

@@ -1,0 +1,17 @@
+# sops-secrets-operator (#81): turns the SopsSecrets of the installation's
+# instances repository (secrets/) into Kubernetes Secrets. It decrypts them
+# with the installation's age key, the sops-age-key Secret: the one secret
+# applied by hand (`make sops-age-secret`). In the cloud, a KMS key reached
+# with workload identity takes its place.
+#
+# Watches every namespace: a SopsSecret makes Secrets in its own namespace.
+# Teams can't create SopsSecrets (no role aggregated to edit/view), and a
+# ciphertext copied to another namespace doesn't decrypt: the SOPS MAC
+# covers metadata.namespace (docs/secrets.md).
+secretsAsFiles:
+  - name: sops-age-key
+    mountPath: /etc/sops-age-key
+    secretName: sops-age-key
+extraEnv:
+  - name: SOPS_AGE_KEY_FILE
+    value: /etc/sops-age-key/key

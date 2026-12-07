@@ -41,6 +41,8 @@ spec:
           envFrom:
             - secretRef:
                 name: {{ .Values.secretName }}
+            - secretRef:
+                name: {{ .Values.tokenSecretName }}
           readinessProbe:
             httpGet:
               path: /.backstage/health/v1/readiness

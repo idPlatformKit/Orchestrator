@@ -10,3 +10,4 @@ resources:
   - prod-min-replicas.yaml
   - kyverno-read-apps.yaml
   - app-data-protection.yaml
+  - sopssecrets-platform-only.yaml

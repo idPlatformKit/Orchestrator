@@ -22,9 +22,14 @@ github:
   # pull requests.
   instancesRepo: instances
 
-# GITHUB_TOKEN, AUTH_GITHUB_CLIENT_ID and AUTH_GITHUB_CLIENT_SECRET. Created
-# by `make portal-secret` from .idpk.env, never committed.
+# AUTH_GITHUB_CLIENT_ID and AUTH_GITHUB_CLIENT_SECRET, the portal's GitHub
+# OAuth App: from the installation's SOPS secrets (GitOps flow, #81), or
+# `make portal-secret` (local flow).
 secretName: portal-secrets
+# GITHUB_TOKEN, the token the catalog reads the org with: the installer's
+# own gh token, so never in a repository, even encrypted. Created by
+# `make portal-token-secret`. A GitHub App replaces it in portal#19.
+tokenSecretName: portal-github-token
 
 # The read-only ServiceAccount from platform/backstage-reader/: the
 # Kubernetes plugin reads the cluster with the pod's own identity.
