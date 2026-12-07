@@ -50,16 +50,26 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p .idpk/secrets
 
-# Current value of <file> <secret> <key> in the instances repository's
-# secrets/, decrypted; empty if absent or not decryptable with this key.
-from_repo() {
+# Fetches and decrypts <file> from the instances repository's secrets/ into
+# $work/repo-<file> (empty if absent or not decryptable with this key).
+fetch_repo() {
 	local f="$work/repo-$1"
 	if [ ! -f "$f" ]; then
 		gh api "repos/$repo/contents/secrets/$1" --jq .content 2>/dev/null | base64 -d >"$f.enc" 2>/dev/null || true
-		sops decrypt "$f.enc" >"$f" 2>/dev/null || : >"$f"
+		# The format is explicit: sops guesses it from the extension, and .enc
+		# isn't one. Without it, nothing decrypted and every value was taken
+		# from the cluster or regenerated.
+		sops decrypt --input-type yaml --output-type yaml "$f.enc" >"$f" 2>/dev/null || : >"$f"
 	fi
+}
+# Current value of <file> <secret> <key> in the repository: a stringData
+# value as is, a data value still base64-encoded (never decoded into a
+# shell variable, which drops NUL bytes and trailing newlines).
+from_repo() {
+	local f="$work/repo-$1"
+	fetch_repo "$1"
 	[ -s "$f" ] || return 0
-	SECRET=$2 KEY=$3 yq -r '.spec.secretTemplates[] | select(.name == strenv(SECRET)) | (.stringData[strenv(KEY)] // (.data[strenv(KEY)] | @base64d)) // ""' "$f"
+	SECRET=$2 KEY=$3 yq -r '.spec.secretTemplates[] | select(.name == strenv(SECRET)) | (.stringData[strenv(KEY)] // .data[strenv(KEY)]) // ""' "$f"
 }
 # Current value of <namespace> <secret> <key> in the cluster, if any.
 from_cluster() {
@@ -83,7 +93,7 @@ pg_password=$(value postgres-system.yaml postgres-system postgres-admin-conn pas
 argocd_secret=$(value dex.yaml dex dex-secrets ARGOCD_CLIENT_SECRET random)
 openbao_secret=$(value dex.yaml dex dex-secrets OPENBAO_CLIENT_SECRET random)
 # The unseal key is 32 raw bytes: carried base64-encoded.
-unseal=$(from_repo openbao-system.yaml openbao-unseal key | base64)
+unseal=$(from_repo openbao-system.yaml openbao-unseal key)
 [ -n "$unseal" ] || unseal=$(kubectl get secret openbao-unseal -n openbao-system -o jsonpath='{.data.key}' 2>/dev/null || true)
 [ -n "$unseal" ] || unseal=$(random_key)
 
@@ -138,6 +148,7 @@ files="postgres-system.yaml openbao-system.yaml dex.yaml argocd.yaml backstage-s
 changed=""
 for f in $files; do
 	# Unchanged values: keep the current ciphertext, so Git shows no change.
+	fetch_repo "$f"
 	if [ -s "$work/repo-$f" ] && [ "$(yq -o json '.spec' "$work/repo-$f")" = "$(yq -o json '.spec' "$work/$f")" ]; then
 		cp "$work/repo-$f.enc" ".idpk/secrets/$f"
 		continue
