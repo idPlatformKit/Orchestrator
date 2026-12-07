@@ -63,9 +63,9 @@ Dex's issuer is `https://dex.127.0.0.1.nip.io`, the URL your browser uses. Argo 
 
 So, inside the cluster, these names resolve to the platform Gateway instead, which serves them with the same certificate as for the browser:
 
-- the Gateway's Envoy Service has a **fixed ClusterIP**, `10.96.0.80` (`platform/gateway/envoyproxy.yaml`), in the Service subnet set explicitly in `local/kind-config.yaml`;
-- **pods**: CoreDNS answers every `*.127.0.0.1.nip.io` name with it (`local/coredns.yaml`, a `template` block);
-- **the API server**, on the node's network, doesn't use CoreDNS: a kubeadm patch adds a `hostAliases` entry to its static Pod (`local/kubeadm-patches/`). The kubelet honours `hostAliases` on `hostNetwork` Pods: checked by hand first, with the entry showing up in the API server's `/etc/hosts`.
+- the Gateway's Envoy Service has a **fixed ClusterIP**, `10.96.0.80` (`platform/gateway/templates/envoyproxy.yaml`), in the Service subnet set explicitly in `local/kind-config.yaml`;
+- **pods**: CoreDNS answers every `*.<domain>` name with it (`local/coredns.yaml`, a `template` block, rendered with the [domain](gateway.md#the-domain));
+- **the API server**, on the node's network, doesn't use CoreDNS: a kubeadm patch adds a `hostAliases` entry to its static Pod (`local/kubeadm-patches/`, rendered into `.idpk/kubeadm-patches/` by `make kind-up`). The kubelet honours `hostAliases` on `hostNetwork` Pods: checked by hand first, with the entry showing up in the API server's `/etc/hosts`.
 
 Each caller still has to trust the local CA: inlined in the API server's configuration and in Argo CD's `rootCA`.
 
