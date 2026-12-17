@@ -1,6 +1,7 @@
-# One wildcard certificate for every platform hostname, signed by the local
-# CA (local profile). With the default domain, nip.io resolves
-# <anything>.127.0.0.1.nip.io to 127.0.0.1, so no DNS setup is needed.
+# One wildcard certificate for every platform hostname (and every app's,
+# https://<app>-<namespace>.<domain>): signed by the local CA in the local
+# profile (nip.io resolves <anything>.127.0.0.1.nip.io to 127.0.0.1, so no
+# DNS setup is needed), by Let's Encrypt in the gcp profile.
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
@@ -18,4 +19,4 @@ spec:
     - server auth
   issuerRef:
     kind: ClusterIssuer
-    name: idplatformkit-local-ca
+    name: {{ if eq .Values.profile "gcp" }}letsencrypt{{ else }}idplatformkit-local-ca{{ end }}

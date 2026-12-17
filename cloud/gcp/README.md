@@ -2,14 +2,14 @@
 
 The infrastructure the platform runs on in the cloud ([#38](https://github.com/idPlatformKit/Orchestrator/issues/38)), in OpenTofu. Crossplane can't create the cluster it runs on, so this part is outside it.
 
-> **Status: written and validated (`tofu validate`), not applied yet.** Nothing here has run against a real project. This README will give measured times and costs once it has.
+> **Status:** the foundation is applied on the demo project (`idplatformkit-demo`, zone `idpk.xyz`). The cluster stack plans cleanly against that project (18 resources) and the platform's `gcp` profile renders, but **no cluster has been created yet**. This README will give measured times and costs once one has.
 
 ## Two stacks
 
 | Stack | Holds | Lifetime | Cost while idle |
 |---|---|---|---|
 | `foundation/` | the installation's DNS zone, the KMS key sealing OpenBao, a budget alert | created once, kept | cents a month (a zone is $0.20, a key version $0.06) |
-| `cluster/` | VPC, zonal GKE cluster with a spot node pool, one shared Cloud SQL Postgres instance (private IP), workload identity grants | `make cloud-up` / `make cloud-down` | nothing once destroyed |
+| `cluster/` | VPC, zonal GKE cluster with a spot node pool, one shared Cloud SQL Postgres instance (private IP), the Gateway's static IP and the wildcard record `*.<domain>`, workload identity grants | `make cloud-up` / `make cloud-down` | nothing once destroyed |
 
 Why the split: the registrar points the domain at the zone's name servers once, and Cloud KMS never deletes a key ring. Both have to outlive the cluster.
 
@@ -22,12 +22,29 @@ Both stacks keep their state in one GCS bucket (`<project>-idpk-tfstate`, versio
 - **No Cloud NAT.** Nodes have public IPs, and NAT is billed by the hour.
 - **Dataplane V2.** The App composition writes NetworkPolicies, and GKE's default dataplane doesn't enforce them.
 - **Cloud SQL**, `db-f1-micro`, Enterprise edition (shared-core tiers don't exist in Enterprise Plus, the default from Postgres 16 on), HDD, no backups, private IP through VPC peering. The `PostgresDatabase` composition keeps creating a database and a role per claim in it with provider-sql, as on the local shared server.
-  - The admin password isn't set by OpenTofu, because it would land in the state. It comes from the installation's SOPS secrets ([docs/secrets.md](../../docs/secrets.md)).
+  - The admin password is the installation's, from its SOPS secrets ([docs/secrets.md](../../docs/secrets.md)): `make cloud-up` decrypts it and hands it to OpenTofu as an ephemeral variable and a write-only argument, so it never lands in the state.
+  - In the cluster, a Service without a selector gives it the local server's name, `postgres-server-postgresql.postgres-system` (`platform/postgres-external/`). provider-sql's connection and the `PostgresDatabase` composition don't change.
+- **One wildcard record, no external-dns.** Every platform service and every app (`https://<app>-<namespace>.<domain>`) is one label under the installation's domain. One `A` record `*.<domain>` on a static IP covers them all, and the Gateway's load balancer takes that IP. One wildcard certificate from Let's Encrypt (DNS-01, so cert-manager writes in the zone).
 - **Workload identity without Google service accounts.** IAM grants roles straight to Kubernetes ServiceAccounts (`principal://…/ns/<ns>/sa/<sa>`):
-  - OpenBao (`openbao-system/openbao`): encrypt and decrypt with its seal key;
-  - cert-manager and external-dns: admin of the installation's zone only, plus `dns.reader` on the project (both list zones on start).
+  - OpenBao (`openbao-system/openbao`): encrypt and decrypt with its seal key (the `gcpckms` seal replaces the local `static` key);
+  - cert-manager (`cert-manager/cert-manager`): admin of the installation's zone only.
 
   No key file exists anywhere.
+
+## The platform's `gcp` profile
+
+The same Argo CD bootstrap as locally (`bootstrap/apps`), with `profile: gcp` and the cluster stack's outputs (`root_values`). Only these change:
+
+| | `local` | `gcp` |
+|---|---|---|
+| Postgres server | dev server in the cluster | Cloud SQL, same in-cluster name |
+| OpenBao's seal | `static`, key in the `openbao-unseal` Secret | `gcpckms` (`platform/openbao-server/values-gcp.yaml`) |
+| Gateway's entry | NodePort on the fixed ClusterIP `10.96.0.80` | LoadBalancer on the static IP |
+| Certificate | local CA | Let's Encrypt (`gcp.acmeServer`: use staging while testing, production allows 5 certificates a week for the same names) |
+| In-cluster resolution of `*.<domain>` | CoreDNS template to the ClusterIP | public DNS, through the load balancer |
+| Argo CD trusting Dex | the local CA (`rootCA`) | public roots |
+
+The cloud installation has its own file, `.idpk-gcp.env` (`IDPK_ENV=.idpk-gcp.env`), and its own age key, `.idpk-gcp-age.key`. With `IDPK_PROFILE=gcp` in it, the Makefile points `KUBECONFIG` at `.idpk/gcp/kubeconfig` for every target: nothing run with that file reaches the kind cluster, and nothing else reaches the cloud one.
 
 ## Prerequisites
 
@@ -39,19 +56,28 @@ gcloud projects create <project-id>
 gcloud billing projects link <project-id> --billing-account <billing-account-id>
 ```
 
-In `.idpk.env`:
+In `.idpk-gcp.env`:
 
 ```sh
+IDPK_GITHUB_ORG=<org>
+IDPK_INSTANCES_REPO=instances
+IDPK_DOMAIN=demo.idpk.xyz                       # inside IDPK_DNS_ZONE
+IDPK_PROFILE=gcp
 IDPK_GCP_PROJECT=<project-id>
 IDPK_GCP_BILLING_ACCOUNT=<billing-account-id>   # for the budget alert
 IDPK_DNS_ZONE=idpk.xyz                          # the domain delegated to Cloud DNS
 ```
 
+Then `IDPK_ENV=.idpk-gcp.env make setup`: the OAuth Apps (callbacks on `IDPK_DOMAIN`) and the installation's secrets. setup keeps the lines above.
+
 ## Use
 
 ```sh
+export IDPK_ENV=.idpk-gcp.env
 make cloud-foundation   # once: prints the name servers to set at the registrar
-make cloud-up           # cluster, Cloud SQL, grants; then points kubectl at the cluster
+make cloud-up           # cluster, Cloud SQL, IP and record; kubeconfig in .idpk/gcp/
+make cloud-gitops       # Argo CD, then the platform in the gcp profile
+make status
 make cloud-down         # destroys all of it; the foundation stays
 ```
 
@@ -59,7 +85,7 @@ make cloud-down         # destroys all of it; the foundation stays
 
 ## Not done yet
 
-- Installing the platform on the cluster: the gcpckms seal for OpenBao, external-dns, a Let's Encrypt `ClusterIssuer` (DNS-01, wildcard), the Envoy Gateway behind a load balancer instead of the fixed ClusterIP, and provider-sql's admin connection to Cloud SQL.
+- A first real run: everything above is untested on a cluster.
 - A TTL that destroys a forgotten cluster.
 - Authentication: GKE doesn't let us configure the API server's authentication like kind does (`local/authentication-config.yaml`). Dex groups for kubectl and the GitHub Actions identity have to go through Google's own mechanisms, or stay local-only. To check.
 - The measured cost of an hour of demo.

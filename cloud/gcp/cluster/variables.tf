@@ -41,3 +41,21 @@ variable "postgres_tier" {
   type        = string
   default     = "db-f1-micro"
 }
+
+variable "domain" {
+  description = "The installation's domain (IDPK_DOMAIN): platform services at https://<name>.<domain>. Inside the foundation's zone."
+  type        = string
+}
+
+variable "postgres_password" {
+  description = "The postgres user's password: the installation's postgres-admin-conn value, decrypted by `make cloud-up`. Write-only, never stored."
+  type        = string
+  sensitive   = true
+  ephemeral   = true
+}
+
+variable "postgres_password_version" {
+  description = "Bump to send a new postgres_password: write-only arguments are only sent when their version changes."
+  type        = number
+  default     = 1
+}

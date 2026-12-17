@@ -1,0 +1,3 @@
+# The Cloud SQL instance's private IP (cloud/gcp/cluster output
+# postgres.private_ip), set by the postgres-server Application.
+address: ""

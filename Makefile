@@ -1,12 +1,16 @@
 # The installation: your GitHub org, its instances repository and the
 # portal's OAuth App. Written by `make setup` (git-ignored, never committed).
--include .idpk.env
+# IDPK_ENV selects another installation's file (the cloud demo's, for
+# instance: IDPK_ENV=.idpk-gcp.env make ...), with its own age key.
+IDPK_ENV ?= .idpk.env
+IDPK_AGE_KEY_FILE ?= $(patsubst %.env,%,$(IDPK_ENV))-age.key
+-include $(IDPK_ENV)
 IDPK_INSTANCES_REPO ?= instances
 # The installation's domain: every platform URL is https://<name>.<domain>,
 # and every app's https://<app>-<namespace>.<domain> (#71). The default, the
 # local profile's, resolves to 127.0.0.1 without any DNS setup.
 IDPK_DOMAIN ?= 127.0.0.1.nip.io
-export IDPK_GITHUB_ORG IDPK_INSTANCES_REPO IDPK_DOMAIN AUTH_GITHUB_CLIENT_ID AUTH_GITHUB_CLIENT_SECRET \
+export IDPK_ENV IDPK_AGE_KEY_FILE IDPK_GITHUB_ORG IDPK_INSTANCES_REPO IDPK_DOMAIN AUTH_GITHUB_CLIENT_ID AUTH_GITHUB_CLIENT_SECRET \
 	DEX_GITHUB_CLIENT_ID DEX_GITHUB_CLIENT_SECRET
 # The portal image (ghcr.io/idplatformkit/portal), built by idPlatformKit/portal.
 # Pinned like the charts: keep in sync with bootstrap/apps/values.yaml.
@@ -628,12 +632,12 @@ secrets-init: require-config
 	@./scripts/secrets-init.sh
 
 # The installation's age private key, for sops-secrets-operator: from
-# .idpk-age.key (make secrets-init), or IDPK_AGE_KEY (CI). Not printed.
+# $(IDPK_AGE_KEY_FILE) (make secrets-init), or IDPK_AGE_KEY (CI). Not printed.
 sops-age-secret:
 	kubectl create namespace sops-secrets-operator --dry-run=client -o yaml | kubectl apply -f -
-	@if [ -f .idpk-age.key ]; then \
+	@if [ -f "$(IDPK_AGE_KEY_FILE)" ]; then \
 		kubectl create secret generic sops-age-key --namespace sops-secrets-operator \
-			--from-file=key=.idpk-age.key --dry-run=client -o yaml | kubectl apply -f -; \
+			--from-file=key=$(IDPK_AGE_KEY_FILE) --dry-run=client -o yaml | kubectl apply -f -; \
 	elif [ -n "$$IDPK_AGE_KEY" ]; then \
 		printf '%s\n' "$$IDPK_AGE_KEY" | kubectl create secret generic sops-age-key --namespace sops-secrets-operator \
 			--from-file=key=/dev/stdin --dry-run=client -o yaml | kubectl apply -f -; \
@@ -647,7 +651,8 @@ sops-age-secret:
 # the longer timeout covers genuinely slow pulls from shared CI runners.
 # Sign-in through Dex: local/argocd-sso-values.yaml, rendered with the
 # installation's org and the local CA.
-argocd-install: require-config local-ca
+# The gcp profile has no local CA: Dex's certificate is publicly trusted.
+argocd-install: require-config $(if $(filter gcp,$(IDPK_PROFILE)),,local-ca)
 	helm repo add argo https://argoproj.github.io/argo-helm --force-update
 	helm repo update argo
 	scripts/render.sh local/argocd-sso-values.yaml .idpk/argocd-sso-values.yaml
@@ -668,7 +673,9 @@ gitops-root-apply: require-config
 		-e 's|__IDPK_INSTANCES_REPO__|$(IDPK_INSTANCES_REPO)|' \
 		-e 's|__PORTAL_IMAGE_TAG__|$(PORTAL_IMAGE_TAG)|' \
 		-e 's|__IDPK_DOMAIN__|$(IDPK_DOMAIN)|' \
-		bootstrap/root-app.yaml | kubectl apply -f -
+		bootstrap/root-app.yaml \
+		$(if $(CLOUD_ROOT_VALUES),| yq '.spec.source.helm.valuesObject *= load("$(CLOUD_ROOT_VALUES)")') \
+		| kubectl apply -f -
 
 # Waits on the root app only: with the Application health check restored in
 # bootstrap/argocd/values.yaml, it is Healthy once every child app is.
@@ -699,17 +706,35 @@ local-down: kind-down
 	@echo "Local cluster '$(CLUSTER_NAME)' deleted."
 
 # --- Cloud profile, GCP (#38, cloud/gcp/README.md) ---------------------------
-# .idpk.env: IDPK_GCP_PROJECT, IDPK_DNS_ZONE, optionally IDPK_GCP_BILLING_ACCOUNT.
+# A separate installation file (IDPK_ENV=.idpk-gcp.env): IDPK_PROFILE=gcp,
+# IDPK_GCP_PROJECT, IDPK_DNS_ZONE, IDPK_DOMAIN, optionally
+# IDPK_GCP_BILLING_ACCOUNT, plus the installation's org, instances
+# repository and OAuth Apps (make setup).
+IDPK_PROFILE ?= local
 IDPK_GCP_REGION ?= europe-west1
 IDPK_GCP_ZONE ?= europe-west1-b
 IDPK_GCP_STATE_BUCKET ?= $(IDPK_GCP_PROJECT)-idpk-tfstate
+# The GKE cluster's credentials stay out of ~/.kube/config: nothing else
+# (make up, make status...) can reach the cloud cluster by accident.
+CLOUD_DIR ?= .idpk/gcp
+CLOUD_KUBECONFIG ?= $(CLOUD_DIR)/kubeconfig
+# With a gcp installation file (IDPK_PROFILE=gcp in it), every target talks to
+# the cloud cluster, and only to it: `make status`, `make secrets-init` (which
+# reads current values from the cluster) never see the kind cluster.
+ifeq ($(IDPK_PROFILE),gcp)
+export KUBECONFIG := $(abspath $(CLOUD_KUBECONFIG))
+endif
+export IDPK_PROFILE
 CLOUD_TOFU = tofu -chdir=cloud/gcp/$(1)
 CLOUD_VARS = -var project_id=$(IDPK_GCP_PROJECT) -var region=$(IDPK_GCP_REGION)
+CLOUD_CLUSTER_VARS = $(CLOUD_VARS) -var zone=$(IDPK_GCP_ZONE) -var state_bucket=$(IDPK_GCP_STATE_BUCKET) \
+	-var domain=$(IDPK_DOMAIN)
 
-.PHONY: require-gcp cloud-state-bucket cloud-foundation cloud-up cloud-down cloud-plan
+.PHONY: require-gcp cloud-state-bucket cloud-foundation cloud-init cloud-plan cloud-up cloud-down \
+	cloud-gitops cloud-kubeconfig
 
 require-gcp:
-	@[ -n "$(IDPK_GCP_PROJECT)" ] || { echo "Set IDPK_GCP_PROJECT (and IDPK_DNS_ZONE) in .idpk.env: see cloud/gcp/README.md"; exit 1; }
+	@[ -n "$(IDPK_GCP_PROJECT)" ] || { echo "Set IDPK_GCP_PROJECT (and IDPK_DNS_ZONE) in $(IDPK_ENV): see cloud/gcp/README.md"; exit 1; }
 	@command -v tofu >/dev/null || { echo "tofu is missing (brew install opentofu)"; exit 1; }
 	@command -v gcloud >/dev/null || { echo "gcloud is missing (brew install --cask gcloud-cli)"; exit 1; }
 
@@ -722,23 +747,44 @@ cloud-state-bucket: require-gcp
 
 ## The part that stays: DNS zone, OpenBao's KMS key, budget. Prints the name servers to set at the registrar.
 cloud-foundation: cloud-state-bucket
-	@[ -n "$(IDPK_DNS_ZONE)" ] || { echo "Set IDPK_DNS_ZONE in .idpk.env (e.g. idpk.xyz)"; exit 1; }
+	@[ -n "$(IDPK_DNS_ZONE)" ] || { echo "Set IDPK_DNS_ZONE in $(IDPK_ENV) (e.g. idpk.xyz)"; exit 1; }
 	$(call CLOUD_TOFU,foundation) init -input=false -reconfigure -backend-config=bucket=$(IDPK_GCP_STATE_BUCKET)
 	$(call CLOUD_TOFU,foundation) apply $(CLOUD_VARS) -var dns_zone=$(IDPK_DNS_ZONE) \
 		-var billing_account=$(IDPK_GCP_BILLING_ACCOUNT)
 	@$(call CLOUD_TOFU,foundation) output name_servers
 
-cloud-plan: require-gcp
-	$(call CLOUD_TOFU,cluster) init -input=false -reconfigure -backend-config=bucket=$(IDPK_GCP_STATE_BUCKET)
-	$(call CLOUD_TOFU,cluster) plan $(CLOUD_VARS) -var zone=$(IDPK_GCP_ZONE) -var state_bucket=$(IDPK_GCP_STATE_BUCKET)
+cloud-init: require-gcp require-config
+	@case "$(IDPK_DOMAIN)" in *.$(IDPK_DNS_ZONE)) ;; *) \
+		echo "IDPK_DOMAIN ($(IDPK_DOMAIN)) must be inside IDPK_DNS_ZONE ($(IDPK_DNS_ZONE))"; exit 1 ;; esac
+	@$(call CLOUD_TOFU,cluster) init -input=false -reconfigure -backend-config=bucket=$(IDPK_GCP_STATE_BUCKET) >/dev/null
 
-## The on-demand part: network, GKE, Cloud SQL, workload identity grants. Billed while it exists.
-cloud-up: require-gcp
-	$(call CLOUD_TOFU,cluster) init -input=false -reconfigure -backend-config=bucket=$(IDPK_GCP_STATE_BUCKET)
-	$(call CLOUD_TOFU,cluster) apply $(CLOUD_VARS) -var zone=$(IDPK_GCP_ZONE) -var state_bucket=$(IDPK_GCP_STATE_BUCKET)
-	gcloud container clusters get-credentials idplatformkit --zone $(IDPK_GCP_ZONE) --project $(IDPK_GCP_PROJECT)
+# Cloud SQL's admin password is the installation's (secrets/postgres-system.yaml),
+# handed to OpenTofu as an ephemeral variable.
+CLOUD_PG_PASSWORD = TF_VAR_postgres_password="$$(./scripts/installation-secret.sh postgres-system.yaml postgres-admin-conn password)"
+
+cloud-plan: cloud-init
+	$(CLOUD_PG_PASSWORD) $(call CLOUD_TOFU,cluster) plan $(CLOUD_CLUSTER_VARS)
+
+## The on-demand part: network, GKE, Cloud SQL, static IP and wildcard record. Billed while it exists.
+cloud-up: cloud-init
+	$(CLOUD_PG_PASSWORD) $(call CLOUD_TOFU,cluster) apply $(CLOUD_CLUSTER_VARS)
+	$(MAKE) cloud-kubeconfig
+	@echo "Cluster ready. Install the platform with: IDPK_ENV=$(IDPK_ENV) make cloud-gitops"
+
+cloud-kubeconfig: require-gcp
+	@mkdir -p $(CLOUD_DIR)
+	KUBECONFIG=$(abspath $(CLOUD_KUBECONFIG)) gcloud container clusters get-credentials idplatformkit \
+		--zone $(IDPK_GCP_ZONE) --project $(IDPK_GCP_PROJECT)
+	@echo "kubectl for the cloud cluster: export KUBECONFIG=$(CLOUD_KUBECONFIG)"
+
+## Installs the platform on the GKE cluster with Argo CD, in the gcp profile.
+cloud-gitops: cloud-init
+	$(call CLOUD_TOFU,cluster) output -json root_values > $(CLOUD_DIR)/root-values.json
+	@[ "$(IDPK_PROFILE)" = gcp ] || { echo "Set IDPK_PROFILE=gcp in $(IDPK_ENV)"; exit 1; }
+	$(MAKE) CLOUD_ROOT_VALUES=$(CLOUD_DIR)/root-values.json \
+		argocd-install sops-age-secret portal-token-secret gitops-root-apply gitops-wait
 
 ## Destroys everything cloud-up created. The foundation stays.
-cloud-down: require-gcp
-	$(call CLOUD_TOFU,cluster) init -input=false -reconfigure -backend-config=bucket=$(IDPK_GCP_STATE_BUCKET)
-	$(call CLOUD_TOFU,cluster) destroy $(CLOUD_VARS) -var zone=$(IDPK_GCP_ZONE) -var state_bucket=$(IDPK_GCP_STATE_BUCKET)
+cloud-down: cloud-init
+	TF_VAR_postgres_password=unused $(call CLOUD_TOFU,cluster) destroy $(CLOUD_CLUSTER_VARS)
+	rm -f $(CLOUD_KUBECONFIG) $(CLOUD_DIR)/root-values.json

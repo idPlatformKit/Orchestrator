@@ -1,0 +1,19 @@
+# gcp profile, on top of values.yaml (the openbao-server Application adds
+# it when the root app's profile is gcp).
+idpk:
+  seal: gcpckms
+
+server:
+  # Workload identity: OpenBao's ServiceAccount (openbao-system/openbao) is
+  # granted the KMS key in cloud/gcp/cluster/. Nothing to annotate.
+  #
+  # No local CA: Dex's certificate comes from Let's Encrypt, which the
+  # image's system store already trusts. SSL_CERT_FILE would replace that
+  # store, and OpenBao must also trust cloudkms.googleapis.com; an empty
+  # value is ignored by Go.
+  extraEnvironmentVars:
+    SSL_CERT_FILE: ""
+  # Replaces the local profile's list: no idpk-local-ca ConfigMap, no
+  # openbao-unseal Secret.
+  volumes: []
+  volumeMounts: []

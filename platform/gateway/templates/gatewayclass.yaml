@@ -7,5 +7,5 @@ spec:
   parametersRef:
     group: gateway.envoyproxy.io
     kind: EnvoyProxy
-    name: kind-nodeport
+    name: {{ if eq .Values.profile "gcp" }}gcp-loadbalancer{{ else }}kind-nodeport{{ end }}
     namespace: platform-gateway

@@ -30,13 +30,26 @@ server:
         path = "/openbao/data"
       }
 
+      # The chart renders this configuration as a template (tpl): the seal
+      # depends on the profile (idpk.seal below).
+      {{- if eq .Values.idpk.seal "gcpckms" }}
+      # gcp profile: the key stays in Cloud KMS (cloud/gcp/foundation/);
+      # OpenBao reaches it with workload identity, no credentials file.
+      seal "gcpckms" {
+        project = "{{ .Values.idpk.gcpckms.project }}"
+        region = "{{ .Values.idpk.gcpckms.region }}"
+        key_ring = "{{ .Values.idpk.gcpckms.keyRing }}"
+        crypto_key = "{{ .Values.idpk.gcpckms.cryptoKey }}"
+      }
+      {{- else }}
       # Locally the key is a Secret in the same cluster: it protects no
       # more than that Secret does. In the cloud, the cloud's KMS takes its
-      # place (gcpckms, awskms...), the rest stays the same.
+      # place, the rest stays the same.
       seal "static" {
         current_key_id = "idpk-local-1"
         current_key = "file:///openbao/unseal/key"
       }
+      {{- end }}
 
       # Runs once, on empty storage, with a root token OpenBao revokes
       # right after. Changing it later does nothing on an initialized server.
@@ -120,3 +133,15 @@ server:
   # by `make local-ca-secret`.
   extraEnvironmentVars:
     SSL_CERT_FILE: /etc/idpk/ca.crt
+
+# IdPlatformKit's own settings, read by the configuration template above.
+idpk:
+  # static (local profile, the openbao-unseal Secret) or gcpckms (gcp
+  # profile, values-gcp.yaml; the key's coordinates come from the
+  # openbao-server Application).
+  seal: static
+  gcpckms:
+    project: ""
+    region: ""
+    keyRing: ""
+    cryptoKey: ""

@@ -17,3 +17,21 @@ output "postgres" {
     private_ip = google_sql_database_instance.shared.private_ip_address
   }
 }
+
+# What the root Application needs in the gcp profile (bootstrap/apps,
+# `gcp:`), written by `make cloud-gitops`.
+output "root_values" {
+  value = {
+    profile = "gcp"
+    domain  = var.domain
+    gcp = {
+      project      = var.project_id
+      region       = var.region
+      dnsZone      = local.foundation.dns_zone_name
+      gatewayIP    = google_compute_address.gateway.address
+      postgresIP   = google_sql_database_instance.shared.private_ip_address
+      kmsKeyRing   = local.foundation.openbao_seal_key.key_ring
+      kmsCryptoKey = local.foundation.openbao_seal_key.crypto_key
+    }
+  }
+}

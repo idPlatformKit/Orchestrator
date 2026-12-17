@@ -1,0 +1,9 @@
+apiVersion: v2
+name: postgres-external
+description: >-
+  gcp profile: the shared Cloud SQL instance under the in-cluster name of the
+  local profile's Postgres server (postgres-server-postgresql.postgres-system),
+  so provider-sql's admin connection and the PostgresDatabase composition
+  stay the same in both profiles.
+type: application
+version: 0.1.0

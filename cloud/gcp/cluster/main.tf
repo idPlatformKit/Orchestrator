@@ -20,7 +20,6 @@ locals {
   ksa = {
     openbao      = "${local.wi_principal}/ns/openbao-system/sa/openbao"
     cert_manager = "${local.wi_principal}/ns/cert-manager/sa/cert-manager"
-    external_dns = "${local.wi_principal}/ns/external-dns/sa/external-dns"
   }
 }
 
@@ -152,9 +151,9 @@ resource "google_container_node_pool" "spot" {
 # --- Postgres ----------------------------------------------------------------
 # One shared instance, the cloud counterpart of the local postgres-server:
 # the PostgresDatabase composition creates a database and a role per claim
-# in it with provider-sql, as locally. Its admin password isn't set here (it
-# would land in the state): `make cloud-up` sets it from the installation's
-# SOPS secrets.
+# in it with provider-sql, as locally. Its admin password comes from the
+# installation's SOPS secrets, as a write-only argument: it never lands in
+# the state.
 
 resource "google_sql_database_instance" "shared" {
   name                = "idpk-shared"
@@ -200,21 +199,38 @@ resource "google_kms_crypto_key_iam_member" "openbao" {
   depends_on    = [google_container_cluster.idpk]
 }
 
-# external-dns writes the platform's records; cert-manager writes the DNS-01
-# challenges for the wildcard certificate. Both only in the installation's
-# zone, plus listing zones (dns.reader), which both do on start.
-resource "google_dns_managed_zone_iam_member" "dns" {
-  for_each     = { cert_manager = local.ksa.cert_manager, external_dns = local.ksa.external_dns }
+# cert-manager writes the DNS-01 challenges for the wildcard certificate,
+# only in the installation's zone.
+resource "google_dns_managed_zone_iam_member" "cert_manager" {
   managed_zone = local.foundation.dns_zone_name
   role         = "roles/dns.admin"
-  member       = each.value
+  member       = local.ksa.cert_manager
   depends_on   = [google_container_cluster.idpk]
 }
 
-resource "google_project_iam_member" "dns_reader" {
-  for_each   = { cert_manager = local.ksa.cert_manager, external_dns = local.ksa.external_dns }
-  project    = var.project_id
-  role       = "roles/dns.reader"
-  member     = each.value
-  depends_on = [google_container_cluster.idpk]
+# --- Entry point -------------------------------------------------------------
+# One static IP for the platform Gateway's load balancer, and one wildcard
+# record: every platform service and every app (https://<app>-<namespace>.
+# <domain>) is a single label under the installation's domain, so no
+# per-name record and no external-dns. The IP is released with the cluster
+# (an unused reserved IP is billed too).
+
+resource "google_compute_address" "gateway" {
+  name   = "idpk-gateway"
+  region = var.region
+}
+
+resource "google_dns_record_set" "wildcard" {
+  managed_zone = local.foundation.dns_zone_name
+  name         = "*.${var.domain}."
+  type         = "A"
+  ttl          = 300
+  rrdatas      = [google_compute_address.gateway.address]
+}
+
+resource "google_sql_user" "postgres" {
+  instance            = google_sql_database_instance.shared.name
+  name                = "postgres"
+  password_wo         = var.postgres_password
+  password_wo_version = var.postgres_password_version
 }

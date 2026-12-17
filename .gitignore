@@ -9,3 +9,5 @@
 .idpk-age.key
 # OpenTofu working directories (providers); the lock files are committed
 .terraform/
+.idpk-*.env
+.idpk-*-age.key

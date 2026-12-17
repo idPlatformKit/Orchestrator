@@ -24,9 +24,10 @@ fail() { echo "secrets-init: $*" >&2; exit 1; }
 for tool in sops age-keygen gh kubectl openssl; do
 	command -v "$tool" >/dev/null || fail "$tool is missing (brew install sops age gh kubectl)"
 done
-[ -f .idpk.env ] || fail "no .idpk.env: run make setup"
-# shellcheck disable=SC1091
-. ./.idpk.env
+env_file=${IDPK_ENV:-.idpk.env}
+[ -f "$env_file" ] || fail "no $env_file: run make setup"
+# shellcheck disable=SC1090
+. "./$env_file"
 : "${IDPK_GITHUB_ORG:?run make setup}" "${IDPK_INSTANCES_REPO:=instances}"
 : "${AUTH_GITHUB_CLIENT_ID:?no portal OAuth App in .idpk.env: run make setup}"
 : "${AUTH_GITHUB_CLIENT_SECRET:?no portal OAuth App in .idpk.env: run make setup}"
@@ -36,7 +37,7 @@ repo="$IDPK_GITHUB_ORG/$IDPK_INSTANCES_REPO"
 
 # The installation's age key: the one secret kept outside Git. Losing it
 # means re-creating every value (secrets-init with a new key).
-key=.idpk-age.key
+key=${IDPK_AGE_KEY_FILE:-.idpk-age.key}
 if [ ! -f "$key" ]; then
 	# Classic X25519: every SOPS tool reads it (age 1.4 defaults to a post-quantum
 	# hybrid key, 2 KB, that older sops and age versions refuse).

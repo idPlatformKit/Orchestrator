@@ -1,7 +1,11 @@
-# Wave -1: shared, local-dev-only backing services. Chart from upstream,
-# values from this repo (platform/*/values.yaml), the same files the local
-# Makefile flow uses. Their credentials are NOT in Git: the bootstrap
-# Secrets are created by `make bootstrap-secrets` before Argo CD syncs.
+# Wave -1: shared backing services. Chart from upstream, values from this
+# repo (platform/*/values.yaml), the same files the local Makefile flow
+# uses. Their credentials come from the installation's SOPS secrets
+# (installation-secrets, wave -2).
+#
+# postgres-server: in the local profile, a dev server in the cluster; in the
+# gcp profile, the Cloud SQL instance OpenTofu created, under the same
+# in-cluster name (platform/postgres-external/).
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -11,6 +15,16 @@ metadata:
     argocd.argoproj.io/sync-wave: "-1"
 spec:
   project: default
+  {{- if eq .Values.profile "gcp" }}
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: {{ .Values.targetRevision }}
+    path: platform/postgres-external
+    helm:
+      releaseName: postgres-server
+      valuesObject:
+        address: {{ .Values.gcp.postgresIP | quote }}
+  {{- else }}
   sources:
     - repoURL: https://charts.bitnami.com/bitnami
       chart: postgresql
@@ -22,6 +36,7 @@ spec:
     - repoURL: {{ .Values.repoURL }}
       targetRevision: {{ .Values.targetRevision }}
       ref: values
+  {{- end }}
   destination:
     server: https://kubernetes.default.svc
     namespace: postgres-system
@@ -49,6 +64,16 @@ spec:
         releaseName: openbao
         valueFiles:
           - $values/platform/openbao-server/values.yaml
+          {{- if eq .Values.profile "gcp" }}
+          - $values/platform/openbao-server/values-gcp.yaml
+        valuesObject:
+          idpk:
+            gcpckms:
+              project: {{ .Values.gcp.project | quote }}
+              region: {{ .Values.gcp.region | quote }}
+              keyRing: {{ .Values.gcp.kmsKeyRing | quote }}
+              cryptoKey: {{ .Values.gcp.kmsCryptoKey | quote }}
+          {{- end }}
     - repoURL: {{ .Values.repoURL }}
       targetRevision: {{ .Values.targetRevision }}
       ref: values

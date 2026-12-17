@@ -1,0 +1,28 @@
+# A Service without a selector, and its endpoints by hand: an ExternalName
+# Service would need a DNS name, and Cloud SQL's private IP has none.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-server-postgresql
+  namespace: postgres-system
+spec:
+  ports:
+    - name: tcp-postgresql
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: postgres-server-postgresql-cloudsql
+  namespace: postgres-system
+  labels:
+    kubernetes.io/service-name: postgres-server-postgresql
+    endpointslice.kubernetes.io/managed-by: idplatformkit
+addressType: IPv4
+ports:
+  - name: tcp-postgresql
+    port: 5432
+endpoints:
+  - addresses:
+      - {{ required "address (Cloud SQL's private IP) is required" .Values.address | quote }}
