@@ -16,6 +16,6 @@ gcp:
   dnsZone: ""
   # The regional static IP the wildcard record *.<domain> points at.
   gatewayIP: ""
-  # Let's Encrypt allows 5 certificates a week for the same names: use
-  # staging while testing cloud-up/cloud-down cycles.
+  # Must be publicly trusted: in-cluster callers (OpenBao, Argo CD) reach
+  # Dex through this certificate. See bootstrap/apps/values.yaml.
   acmeServer: https://acme-v02.api.letsencrypt.org/directory

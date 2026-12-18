@@ -40,7 +40,7 @@ The same Argo CD bootstrap as locally (`bootstrap/apps`), with `profile: gcp` an
 | Postgres server | dev server in the cluster | Cloud SQL, same in-cluster name |
 | OpenBao's seal | `static`, key in the `openbao-unseal` Secret | `gcpckms` (`platform/openbao-server/values-gcp.yaml`) |
 | Gateway's entry | NodePort on the fixed ClusterIP `10.96.0.80` | LoadBalancer on the static IP |
-| Certificate | local CA | Let's Encrypt (`gcp.acmeServer`: use staging while testing, production allows 5 certificates a week for the same names) |
+| Certificate | local CA | Let's Encrypt, production: 5 certificates a week for the same names, so about 5 `cloud-up`s a week. Not staging: OpenBao and Argo CD reach Dex through this certificate, and a first try with staging left OpenBao's `oidc` auth method mounted but unconfigured |
 | In-cluster resolution of `*.<domain>` | CoreDNS template to the ClusterIP | public DNS, through the load balancer |
 | Argo CD trusting Dex | the local CA (`rootCA`) | public roots |
 

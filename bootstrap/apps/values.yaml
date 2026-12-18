@@ -50,8 +50,11 @@ gcp:
   # OpenBao's seal key (cloud/gcp/foundation/).
   kmsKeyRing: idpk-openbao
   kmsCryptoKey: seal
-  # Let's Encrypt allows 5 certificates a week for the same names: staging
-  # (https://acme-staging-v02.api.letsencrypt.org/directory) while testing.
+  # Production only: the platform calls itself over HTTPS (OpenBao and Argo
+  # CD reach Dex at https://dex.<domain>), so the certificate must be
+  # publicly trusted. A first try with Let's Encrypt's staging left
+  # OpenBao's oidc auth method mounted but unconfigured. Production allows
+  # 5 certificates a week for the same names: about 5 cloud-ups a week.
   acmeServer: https://acme-v02.api.letsencrypt.org/directory
 
 # Where the claims (Tenant, PostgresDatabase, ...) live. Removing a claim

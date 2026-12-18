@@ -781,9 +781,6 @@ cloud-kubeconfig: require-gcp
 ## Installs the platform on the GKE cluster with Argo CD, in the gcp profile.
 cloud-gitops: cloud-init
 	$(call CLOUD_TOFU,cluster) output -json root_values > $(CLOUD_DIR)/root-values.json
-	@# IDPK_ACME_SERVER=staging while testing: Let's Encrypt allows 5
-	@# certificates a week for the same names.
-	$(if $(filter staging,$(IDPK_ACME_SERVER)),yq -i -o json '.gcp.acmeServer = "https://acme-staging-v02.api.letsencrypt.org/directory"' $(CLOUD_DIR)/root-values.json)
 	@[ "$(IDPK_PROFILE)" = gcp ] || { echo "Set IDPK_PROFILE=gcp in $(IDPK_ENV)"; exit 1; }
 	$(MAKE) CLOUD_ROOT_VALUES=$(CLOUD_DIR)/root-values.json \
 		argocd-install sops-age-secret portal-token-secret gitops-root-apply gitops-wait
