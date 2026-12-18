@@ -2,7 +2,7 @@
 
 The infrastructure the platform runs on in the cloud ([#38](https://github.com/idPlatformKit/Orchestrator/issues/38)), in OpenTofu. Crossplane can't create the cluster it runs on, so this part is outside it.
 
-> **Status:** runs end to end on the demo project (`idplatformkit-demo`, `https://portal.demo.idpk.xyz`). On 2026-12-18, a clean `cloud-down`, `cloud-up`, `cloud-gitops` with no manual step gave 23 Argo CD applications Synced and Healthy, and `make try-tenant`, `try-openbao` and `try-postgres-database` passed on GKE. The cost of an hour isn't measured yet (billing data lags by a day).
+> **Status:** runs end to end on the demo project (`idplatformkit-demo`, `https://portal.demo.idpk.xyz`). On 2026-12-18, a clean `cloud-down`, `cloud-up`, `cloud-gitops` with no manual step gave 23 Argo CD applications Synced and Healthy, and `make try-tenant`, `try-openbao` and `try-postgres-database` passed on GKE. Signing in with GitHub in a browser worked on the portal, Argo CD and OpenBao (OIDC). The cost of an hour isn't measured yet (billing data lags by a day).
 
 ## Two stacks
 
@@ -105,7 +105,6 @@ Each of these failed on the first GKE install, and is fixed in the code:
 
 ## Not done yet
 
-- Signing in through the browser (portal, Argo CD and OpenBao with GitHub) on the cloud installation.
 - A TTL that destroys a forgotten cluster.
 - Authentication: GKE doesn't let us configure the API server's authentication like kind does (`local/authentication-config.yaml`). Dex groups for kubectl and the GitHub Actions identity have to go through Google's own mechanisms, or stay local-only. To check.
 - The measured cost of an hour of demo.
