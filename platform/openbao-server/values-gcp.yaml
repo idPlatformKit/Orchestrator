@@ -14,6 +14,12 @@ server:
   extraEnvironmentVars:
     SSL_CERT_FILE: ""
   # Replaces the local profile's list: no idpk-local-ca ConfigMap, no
-  # openbao-unseal Secret.
-  volumes: []
-  volumeMounts: []
+  # openbao-unseal Secret. The KMS plugin is downloaded at each start into
+  # an emptyDir (plugin_directory).
+  volumes:
+    - name: plugins
+      emptyDir:
+        sizeLimit: 256Mi
+  volumeMounts:
+    - name: plugins
+      mountPath: /openbao/plugins
