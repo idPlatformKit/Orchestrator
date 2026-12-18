@@ -15,6 +15,7 @@ output "postgres" {
   value = {
     instance   = google_sql_database_instance.shared.name
     private_ip = google_sql_database_instance.shared.private_ip_address
+    host       = trimsuffix(google_dns_record_set.postgres.name, ".")
   }
 }
 
@@ -29,7 +30,7 @@ output "root_values" {
       region       = var.region
       dnsZone      = local.foundation.dns_zone_name
       gatewayIP    = google_compute_address.gateway.address
-      postgresIP   = google_sql_database_instance.shared.private_ip_address
+      postgresHost = trimsuffix(google_dns_record_set.postgres.name, ".")
       kmsKeyRing   = local.foundation.openbao_seal_key.key_ring
       kmsCryptoKey = local.foundation.openbao_seal_key.crypto_key
     }

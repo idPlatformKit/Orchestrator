@@ -23,7 +23,7 @@ spec:
     helm:
       releaseName: postgres-server
       valuesObject:
-        address: {{ .Values.gcp.postgresIP | quote }}
+        host: {{ .Values.gcp.postgresHost | quote }}
   {{- else }}
   sources:
     - repoURL: https://charts.bitnami.com/bitnami

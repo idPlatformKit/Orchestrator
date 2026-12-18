@@ -228,6 +228,30 @@ resource "google_dns_record_set" "wildcard" {
   rrdatas      = [google_compute_address.gateway.address]
 }
 
+# A private DNS name for the instance, visible only from the VPC: the
+# platform gives it the local server's in-cluster name with an ExternalName
+# Service (platform/postgres-external/), which needs a DNS name. The first
+# version used a selector-less Service and an EndpointSlice with the IP:
+# Argo CD excludes EndpointSlices by default and never applied it.
+resource "google_dns_managed_zone" "internal" {
+  name       = "idpk-internal"
+  dns_name   = "idpk.internal."
+  visibility = "private"
+  private_visibility_config {
+    networks {
+      network_url = google_compute_network.idpk.id
+    }
+  }
+}
+
+resource "google_dns_record_set" "postgres" {
+  managed_zone = google_dns_managed_zone.internal.name
+  name         = "postgres.idpk.internal."
+  type         = "A"
+  ttl          = 60
+  rrdatas      = [google_sql_database_instance.shared.private_ip_address]
+}
+
 resource "google_sql_user" "postgres" {
   instance            = google_sql_database_instance.shared.name
   name                = "postgres"

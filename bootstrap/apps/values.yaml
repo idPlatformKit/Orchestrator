@@ -45,8 +45,8 @@ gcp:
   dnsZone: ""
   # The static IP the wildcard record *.<domain> points at.
   gatewayIP: ""
-  # The shared Cloud SQL instance's private IP.
-  postgresIP: ""
+  # The shared Cloud SQL instance's private DNS name.
+  postgresHost: ""
   # OpenBao's seal key (cloud/gcp/foundation/).
   kmsKeyRing: idpk-openbao
   kmsCryptoKey: seal
