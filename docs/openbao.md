@@ -36,7 +36,15 @@ That policy lists what provider-vault does: tenant namespaces, and in each one t
 
 `openbao-unseal` holds 32 random bytes, created once and never replaced: OpenBao's data is encrypted with it. It isn't printed. In an installation (`make up`), it's in the instances repository's SOPS-encrypted `secrets/` ([secrets.md](secrets.md)); in the compositions-only flow, `make openbao-bootstrap-secrets` creates it.
 
-Locally the key is a Secret **in the same cluster** as the data it protects, so it protects no more than that Secret does: anyone who can read Secrets in `openbao-system` (cluster admins, break-glass) can unseal a copy of the volume. What it removes is the root token and the manual unseal. In the cloud, the `seal` stanza points at the cloud's KMS instead ([#38](https://github.com/idPlatformKit/Orchestrator/issues/38)), and the key never leaves it.
+Locally the key is a Secret **in the same cluster** as the data it protects, so it protects no more than that Secret does: anyone who can read Secrets in `openbao-system` (cluster admins, break-glass) can unseal a copy of the volume. What it removes is the root token and the manual unseal. In the cloud, the `seal` stanza points at the cloud's KMS instead ([#38](https://github.com/idPlatformKit/Orchestrator/issues/38)), and the key never leaves it: see below.
+
+## The gcp profile: Cloud KMS
+
+In the gcp profile ([cloud/gcp/README.md](../cloud/gcp/README.md)), `platform/openbao-server/values-gcp.yaml` replaces the `static` seal with `gcpckms`, on a key created once by OpenTofu (`cloud/gcp/foundation/`). OpenBao reaches the key with workload identity: its ServiceAccount is granted the key, and no credentials file exists. The configuration is one template (the chart renders it with `tpl`), and `idpk.seal` picks the stanza.
+
+Since OpenBao 2.7, the cloud KMS seals aren't in OpenBao's binary anymore ([deprecations](https://openbao.org/community/deprecation/)). The first start failed with `Error configuring seal "gcpckms": unknown wrapper: gcpckms`. They are KMS plugins ([openbao/openbao-plugins](https://github.com/openbao/openbao-plugins), release `kms-gcp-v0.1.1`), declared in the configuration because they must load while OpenBao is sealed. OpenBao downloads the image `ghcr.io/openbao/openbao-plugin-kms-gcp`, pinned by digest, into an `emptyDir` at each start (`plugin_auto_download`).
+
+Checked on GKE: OpenBao initialized itself, revoked its root token, and `bao status` says `type gcpckms`, unsealed. `make try-tenant` and `make try-openbao` (`IDPK_ENV=.idpk-gcp.env`) passed: OpenBao's pod was deleted, unsealed itself with Cloud KMS, and kept the secret.
 
 ## Checked
 

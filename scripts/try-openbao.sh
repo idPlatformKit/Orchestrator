@@ -14,9 +14,12 @@ bao() { kubectl exec -i -n "$openbao_ns" "$openbao_pod" -- env BAO_NAMESPACE="$t
 login() { bao bao write -field=token auth/kubernetes/login role=staging jwt="$(kubectl create token demo-app -n "$tenant-staging" --duration=10m)"; }
 
 status=$(bao bao status -format=json)
-[ "$(echo "$status" | jq -r .type)" = static ] || fail "seal type isn't static: $(echo "$status" | jq -r .type)"
+# The seal depends on the profile: static (local), gcpckms (gcp, Cloud KMS).
+seal=static
+[ "${IDPK_PROFILE:-local}" = gcp ] && seal=gcpckms
+[ "$(echo "$status" | jq -r .type)" = "$seal" ] || fail "seal type isn't $seal: $(echo "$status" | jq -r .type)"
 [ "$(echo "$status" | jq -r .storage_type)" = raft ] || fail "storage isn't raft (dev mode?): $(echo "$status" | jq -r .storage_type)"
-echo "OpenBao: seal static, storage raft, sealed $(echo "$status" | jq -r .sealed)"
+echo "OpenBao: seal $seal, storage raft, sealed $(echo "$status" | jq -r .sealed)"
 
 value="kept-$(date +%s)"
 bao env BAO_TOKEN="$(login)" bao kv put staging/restart-check value="$value" >/dev/null
