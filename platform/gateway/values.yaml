@@ -2,3 +2,20 @@
 # Set by the root Application (bootstrap/apps) or by `make gateway-apply`,
 # from IDPK_DOMAIN.
 domain: 127.0.0.1.nip.io
+
+# Where the platform runs: `local` (kind: NodePort on a fixed ClusterIP,
+# certificate from the local CA) or `gcp` (cloud/gcp: a load balancer on
+# the static IP OpenTofu reserved, certificate from Let's Encrypt).
+profile: local
+
+# gcp profile only, from the cluster stack's outputs (cloud/gcp/README.md).
+gcp:
+  project: ""
+  # The Cloud DNS managed zone (not the DNS name) cert-manager writes the
+  # DNS-01 challenge in.
+  dnsZone: ""
+  # The regional static IP the wildcard record *.<domain> points at.
+  gatewayIP: ""
+  # Must be publicly trusted: in-cluster callers (OpenBao, Argo CD) reach
+  # Dex through this certificate. See bootstrap/apps/values.yaml.
+  acmeServer: https://acme-v02.api.letsencrypt.org/directory

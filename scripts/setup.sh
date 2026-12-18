@@ -11,7 +11,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-ENV_FILE=.idpk.env
+ENV_FILE=${IDPK_ENV:-.idpk.env}
 TEMPLATE_REPO=idPlatformKit/instances-template
 
 if [ -t 1 ]; then
@@ -299,6 +299,10 @@ oauth_app DEX_GITHUB_CLIENT_ID DEX_GITHUB_CLIENT_SECRET "IdPlatformKit sign-in (
 
 # --- Write the configuration ------------------------------------------------
 umask 077
+# Settings setup doesn't ask for (the cloud profile's IDPK_GCP_*,
+# IDPK_DNS_ZONE...) are kept.
+kept=''
+[ -f "$ENV_FILE" ] && kept=$(grep -E '^(IDPK_GCP_[A-Z_]+|IDPK_DNS_ZONE|IDPK_PROFILE)=' "$ENV_FILE" || true)
 cat > "$ENV_FILE" <<EOF
 # IdPlatformKit installation, written by \`make setup\`. Git-ignored: it holds
 # the OAuth Apps' client secrets. Read by the Makefile.
@@ -310,16 +314,17 @@ AUTH_GITHUB_CLIENT_SECRET=$AUTH_GITHUB_CLIENT_SECRET
 DEX_GITHUB_CLIENT_ID=$DEX_GITHUB_CLIENT_ID
 DEX_GITHUB_CLIENT_SECRET=$DEX_GITHUB_CLIENT_SECRET
 EOF
+[ -z "$kept" ] || printf '%s\n' "$kept" >>"$ENV_FILE"
 
 # --- The installation's secrets --------------------------------------------
 step "Your installation's secrets"
 info "The OAuth Apps and the platform's own credentials go, encrypted with SOPS,"
-info "to $org/$repo/secrets/. The age key that decrypts them stays here: .idpk-age.key."
+info "to $org/$repo/secrets/. The age key that decrypts them stays here: ${IDPK_AGE_KEY_FILE:-.idpk-age.key}."
 ./scripts/secrets-init.sh || { fail "Couldn't write the secrets: fix the error above, then run make secrets-init."; exit 1; }
 
 step "Ready"
 ok "Wrote $ENV_FILE"
-ok "Back up .idpk-age.key: without it, the platform can't read its secrets."
+ok "Back up ${IDPK_AGE_KEY_FILE:-.idpk-age.key}: without it, the platform can't read its secrets."
 printf '\nNext:\n'
 printf '  %smake up%s            builds the platform on kind (about 5 minutes)\n' "$bold" "$reset"
 printf '  %smake local-ca-trust%s  once per machine, so your browser trusts the platform (sudo)\n' "$bold" "$reset"

@@ -20,7 +20,10 @@ fail() { printf '  %s✗%s %s\n' "$red" "$reset" "$1"; }
 
 IDPK_GITHUB_ORG=''; IDPK_INSTANCES_REPO=instances; IDPK_DOMAIN=''
 # shellcheck disable=SC1091
-[ -f .idpk.env ] && . ./.idpk.env
+env_file=${IDPK_ENV:-.idpk.env}
+key_file=${IDPK_AGE_KEY_FILE:-.idpk-age.key}
+# shellcheck disable=SC1090
+[ -f "$env_file" ] && . "./$env_file"
 DOMAIN=${IDPK_DOMAIN:-127.0.0.1.nip.io}
 
 printf '\n%sIdPlatformKit status%s\n\n' "$bold" "$reset"
@@ -31,17 +34,28 @@ if [ -z "$IDPK_GITHUB_ORG" ]; then
 fi
 ok "GitHub org $IDPK_GITHUB_ORG, claims in https://github.com/$IDPK_GITHUB_ORG/$IDPK_INSTANCES_REPO"
 
-if [ -f .idpk-age.key ]; then
-	ok "Installation's age key in .idpk-age.key (back it up: it decrypts $IDPK_INSTANCES_REPO/secrets/)"
+if [ -f "$key_file" ]; then
+	ok "Installation's age key in $key_file (back it up: it decrypts $IDPK_INSTANCES_REPO/secrets/)"
 else
-	warn "No age key in .idpk-age.key: run make secrets-init"
+	warn "No age key in $key_file: run make secrets-init"
 fi
 
-if ! kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
-	fail "No cluster: run make up"
-	exit 1
+# gcp profile: the Makefile points KUBECONFIG at the cloud cluster only.
+gcp=0
+[ "${IDPK_PROFILE:-local}" = gcp ] && gcp=1
+if [ "$gcp" = 1 ]; then
+	if ! kubectl get namespace kube-system >/dev/null 2>&1; then
+		fail "No cloud cluster: run make cloud-up"
+		exit 1
+	fi
+	ok "Cloud cluster reachable (KUBECONFIG=$KUBECONFIG)"
+else
+	if ! kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
+		fail "No cluster: run make up"
+		exit 1
+	fi
+	kubectl config use-context "kind-$CLUSTER" >/dev/null 2>&1
 fi
-kubectl config use-context "kind-$CLUSTER" >/dev/null 2>&1
 
 if kubectl get namespace argocd >/dev/null 2>&1; then
 	unhealthy=$(kubectl get applications -n argocd --no-headers 2>/dev/null |
@@ -62,15 +76,20 @@ if kubectl get deployment portal -n backstage-system >/dev/null 2>&1; then
 	fi
 fi
 
-# The browser only trusts https://*.$DOMAIN once the local CA is trusted.
+# The browser only trusts https://*.$DOMAIN once the local CA is trusted
+# (local profile; the gcp profile's certificate comes from Let's Encrypt).
 trusted=0
-if [ -f "$CA" ]; then
+if [ "$gcp" = 1 ]; then
+	trusted=2
+elif [ -f "$CA" ]; then
 	case "$(uname -s)" in
 		Darwin) security verify-cert -c "$CA" -p ssl >/dev/null 2>&1 && trusted=1 ;;
 		Linux) [ -f /usr/local/share/ca-certificates/idplatformkit-local-ca.crt ] && trusted=1 ;;
 	esac
 fi
-if [ "$trusted" = 1 ]; then
+if [ "$trusted" = 2 ]; then
+	:
+elif [ "$trusted" = 1 ]; then
 	ok "Local CA trusted by this machine"
 else
 	warn "Your browser won't trust the platform's certificate yet: run make local-ca-trust (once, sudo)"
@@ -82,7 +101,9 @@ if kubectl get namespace argocd >/dev/null 2>&1; then
 	printf '  Argo CD   https://argocd.%s   Log in via GitHub\n' "$DOMAIN"
 fi
 printf '  OpenBao   https://openbao.%s/ui   OIDC: role admin, or tenant-<name>\n' "$DOMAIN"
-if kubectl config get-contexts idpk-sso >/dev/null 2>&1; then
+if [ "$gcp" = 1 ]; then
+	printf '  kubectl   export KUBECONFIG=%s   as the cluster owner (Google account)\n' "$KUBECONFIG"
+elif kubectl config get-contexts idpk-sso >/dev/null 2>&1; then
 	printf '  kubectl   kubectl --context idpk-sso   as yourself, through Dex\n'
 else
 	printf '  kubectl   make kubeconfig-sso   to use kubectl as yourself, through Dex\n'
@@ -91,4 +112,8 @@ fi
 printf '\n%sTry it%s\n' "$bold" "$reset"
 printf '  In the portal: Create > New Tenant. It opens a pull request on %s/%s.\n' "$IDPK_GITHUB_ORG" "$IDPK_INSTANCES_REPO"
 printf '  Merge it: within a few minutes Argo CD syncs it and the tenant shows up in the catalog.\n'
-printf '\n  Local dev credentials, for this laptop only. make down deletes the cluster.\n\n'
+if [ "$gcp" = 1 ]; then
+	printf '\n  Billed while it runs: make cloud-down destroys the cluster (the DNS zone and KMS key stay).\n\n'
+else
+	printf '\n  Local dev credentials, for this laptop only. make down deletes the cluster.\n\n'
+fi

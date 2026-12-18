@@ -5,6 +5,9 @@ apiVersion: vault.vault.m.upbound.io/v1alpha1
 kind: Policy
 metadata:
   name: platform-admin
+  # Up front, as in the Tenant composition (#16).
+  annotations:
+    crossplane.io/external-name: platform-admin
   namespace: openbao-system
 spec:
   forProvider:
@@ -23,6 +26,9 @@ apiVersion: jwt.vault.m.upbound.io/v1alpha1
 kind: AuthBackendRole
 metadata:
   name: admin
+  # Up front, as in the Tenant composition (#16).
+  annotations:
+    crossplane.io/external-name: auth/oidc/role/admin
   namespace: openbao-system
 spec:
   forProvider:

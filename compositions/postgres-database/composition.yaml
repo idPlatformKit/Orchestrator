@@ -207,6 +207,51 @@ spec:
                 type: FromConnectionSecretKey
                 fromConnectionSecretKey: password
 
+          # The admin user (postgres) is a member of the role, so it can
+          # create the database owned by it. Postgres 16+ requires being
+          # able to SET ROLE to the new owner; a superuser always can (the
+          # local server), Cloud SQL's postgres isn't one: `must be able to
+          # SET ROLE "<namespace>_<name>"` (gcp profile). A first try set
+          # createrole_self_grant on the postgres role: no effect on Cloud
+          # SQL. Until this Grant exists, creating the database fails and is
+          # retried.
+          - name: admin-membership
+            base:
+              apiVersion: postgresql.sql.m.crossplane.io/v1alpha1
+              kind: Grant
+              spec:
+                forProvider:
+                  # The admin connection's user (postgres-admin-conn).
+                  role: postgres
+                  memberOfRef: {}
+                providerConfigRef:
+                  kind: ClusterProviderConfig
+                  name: postgres-local
+            patches:
+              # Same as the role: Retain leaves the membership in place.
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.deletionPolicy
+                toFieldPath: spec.managementPolicies
+                transforms:
+                  - type: map
+                    map:
+                      Retain: [Observe, Create, Update, LateInitialize]
+                      Delete: ["*"]
+              - type: FromCompositeFieldPath
+                fromFieldPath: metadata.name
+                toFieldPath: spec.forProvider.memberOfRef.name
+              - type: FromCompositeFieldPath
+                fromFieldPath: metadata.name
+                toFieldPath: metadata.name
+                transforms:
+                  - type: string
+                    string:
+                      type: Format
+                      fmt: "%s-admin"
+              - type: FromCompositeFieldPath
+                fromFieldPath: metadata.namespace
+                toFieldPath: metadata.labels[idplatformkit.io/tenant]
+
           # The logical database, owned by the role above so it gets full
           # rights on everything it creates without a separate Grant.
           - name: database

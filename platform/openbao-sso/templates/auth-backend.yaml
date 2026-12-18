@@ -5,6 +5,11 @@ apiVersion: jwt.vault.m.upbound.io/v1alpha1
 kind: AuthBackend
 metadata:
   name: oidc
+  # Up front, as in the Tenant composition (#16): without it, a create whose
+  # external name isn't recorded fails forever with `path is already in use`
+  # (seen on the first GKE install).
+  annotations:
+    crossplane.io/external-name: oidc
   namespace: openbao-system
 spec:
   forProvider:

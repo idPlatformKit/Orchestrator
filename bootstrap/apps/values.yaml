@@ -31,6 +31,32 @@ github:
 # from .idpk.env (IDPK_DOMAIN). The default is the local profile's.
 domain: 127.0.0.1.nip.io
 
+# Where the platform runs: `local` (kind, `make up`) or `gcp` (a GKE cluster
+# from cloud/gcp/, `make cloud-up`). Only what differs between them changes:
+# the Postgres server, OpenBao's seal, the Gateway's entry point and its
+# certificate's issuer. Set by the root Application.
+profile: local
+
+# gcp profile only, from cloud/gcp's outputs (set by `make cloud-gitops`).
+gcp:
+  project: ""
+  region: europe-west1
+  # The Cloud DNS managed zone's name (cert-manager's DNS-01 challenges).
+  dnsZone: ""
+  # The static IP the wildcard record *.<domain> points at.
+  gatewayIP: ""
+  # The shared Cloud SQL instance's private DNS name.
+  postgresHost: ""
+  # OpenBao's seal key (cloud/gcp/foundation/).
+  kmsKeyRing: idpk-openbao
+  kmsCryptoKey: seal
+  # Production only: the platform calls itself over HTTPS (OpenBao and Argo
+  # CD reach Dex at https://dex.<domain>), so the certificate must be
+  # publicly trusted. A first try with Let's Encrypt's staging left
+  # OpenBao's oidc auth method mounted but unconfigured. Production allows
+  # 5 certificates a week for the same names: about 5 cloud-ups a week.
+  acmeServer: https://acme-v02.api.letsencrypt.org/directory
+
 # Where the claims (Tenant, PostgresDatabase, ...) live. Removing a claim
 # there deletes the resource: the instances Application prunes.
 # repoURL defaults to https://github.com/<github.org>/<github.instancesRepo>.git;

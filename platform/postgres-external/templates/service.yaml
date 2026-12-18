@@ -1,0 +1,12 @@
+# The local server's in-cluster name for the Cloud SQL instance, through its
+# private DNS name (cloud/gcp/cluster/). Not a selector-less Service with an
+# EndpointSlice holding the IP: Argo CD excludes EndpointSlices by default,
+# so the first version's slice was never applied.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-server-postgresql
+  namespace: postgres-system
+spec:
+  type: ExternalName
+  externalName: {{ required "host (Cloud SQL's private DNS name) is required" .Values.host | quote }}

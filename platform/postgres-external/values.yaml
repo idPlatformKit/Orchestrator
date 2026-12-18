@@ -1,0 +1,3 @@
+# The Cloud SQL instance's private DNS name (cloud/gcp/cluster output
+# postgres.host), set by the postgres-server Application.
+host: ""

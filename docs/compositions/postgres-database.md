@@ -27,6 +27,7 @@ flowchart LR
         Gen["ExternalSecret + Password generator\n(External Secrets Operator)\n<name>-password, generated once"]
         Role["Role\npostgresql.sql.m.crossplane.io\nlogin: true"]
         DB["Database\nowner = Role"]
+        Grant["Grant\npostgres is a member of the Role"]
         Secret["Secret\nhost/port/dbname/username/password"]
         Usage["Usage\nthe ExternalSecret outlives the Role"]
     end
@@ -35,15 +36,19 @@ flowchart LR
     Role -->|writeConnectionSecretToRef| Secret
     DB -->|connectionDetails| Secret
     Role -.creates on.-> PG
+    Grant -.creates on.-> PG
     DB -.creates on.-> PG
 ```
 
 - **Shared server, not one-per-claim.** `platform/postgres-server/` installs *one* Postgres server for the whole cluster. `provider-sql` then manages logical `Database`/`Role` objects on it per claim — much cheaper than a full Postgres instance per database, matching the "shared server, per-tenant logical partition" pattern used throughout this repo.
 - **`Role` owns `Database`.** The `Database`'s `forProvider.owner` is set to the role's server-side name, so the role gets full rights on everything it creates in that database without a separate `Grant` resource.
+- **The admin user is a member of each role** (a `Grant`, `<name>-admin`). Postgres 16+ only lets a user create a database owned by a role it can `SET ROLE` to. A superuser always can, so the local server never needed it. Cloud SQL's `postgres` isn't a superuser (gcp profile, [cloud/gcp/README.md](../../cloud/gcp/README.md)): the first database there failed with `must be able to SET ROLE "<namespace>_<name>"`. A first fix set `createrole_self_grant = 'set, inherit'` on the `postgres` role. It's stored, but on Cloud SQL a role created afterwards still had no membership, even one created by hand in `psql`. The `Grant` works in both profiles. Until it exists, creating the database fails and is retried. It follows `deletionPolicy` like the role.
 - **Password never touches the Composition.** External Secrets Operator's `Password` generator creates it once (32 letters and digits, `refreshPolicy: CreatedOnce`) in the Secret `<name>-password`, which the `Role` reads through `passwordSecretRef`. `provider-sql` sets it on the role and writes it to the role's connection secret (`writeConnectionSecretToRef`); the Composition only reads `username`/`password` back out via `connectionDetails: [{type: FromConnectionSecretKey, ...}]` to fold them into the claim's own aggregated secret alongside `host`/`port`/`dbname`. Until #24, `provider-sql` generated the password itself; why that changed is [below](#an-adopted-role-lost-its-password).
 - **Crossplane v2 has no built-in XR connection-secret aggregation** (a v1 feature that was dropped). The `writeConnectionSecretToRef` block at the top of the Composition's pipeline input is what recreates it: it patches the XR's `spec.writeConnectionSecretToRef.name` into the function's own aggregation target.
 
 ## The shared server
+
+In the gcp profile, the server is one Cloud SQL instance created by OpenTofu ([cloud/gcp/README.md](../../cloud/gcp/README.md)), under the same in-cluster name. The rest of this section is about the local profile.
 
 The server is Bitnami's `postgresql` chart (`platform/postgres-server/values.yaml`), in dev mode: one replica, a fixed admin password. Since [#74](https://github.com/idPlatformKit/Orchestrator/issues/74):
 

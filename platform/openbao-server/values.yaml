@@ -30,13 +30,37 @@ server:
         path = "/openbao/data"
       }
 
+      # The chart renders this configuration as a template (tpl): the seal
+      # depends on the profile (idpk.seal below).
+      {{- if eq .Values.idpk.seal "gcpckms" }}
+      # gcp profile: the key stays in Cloud KMS (cloud/gcp/foundation/);
+      # OpenBao reaches it with workload identity, no credentials file.
+      #
+      # Since OpenBao 2.7 the cloud KMS seals aren't built in anymore: they
+      # are KMS plugins (openbao/openbao-plugins), declared here because
+      # they must load while OpenBao is sealed. OpenBao downloads the image,
+      # pinned by digest, into plugin_directory at startup. The first try,
+      # without it, failed with `unknown wrapper: gcpckms`.
+      plugin_directory = "/openbao/plugins"
+      plugin_auto_download = true
+      plugin "kms" "gcpckms" {
+        image = "{{ .Values.idpk.gcpckms.pluginImage }}"
+      }
+      seal "gcpckms" {
+        project = "{{ .Values.idpk.gcpckms.project }}"
+        region = "{{ .Values.idpk.gcpckms.region }}"
+        key_ring = "{{ .Values.idpk.gcpckms.keyRing }}"
+        crypto_key = "{{ .Values.idpk.gcpckms.cryptoKey }}"
+      }
+      {{- else }}
       # Locally the key is a Secret in the same cluster: it protects no
       # more than that Secret does. In the cloud, the cloud's KMS takes its
-      # place (gcpckms, awskms...), the rest stays the same.
+      # place, the rest stays the same.
       seal "static" {
         current_key_id = "idpk-local-1"
         current_key = "file:///openbao/unseal/key"
       }
+      {{- end }}
 
       # Runs once, on empty storage, with a root token OpenBao revokes
       # right after. Changing it later does nothing on an initialized server.
@@ -120,3 +144,18 @@ server:
   # by `make local-ca-secret`.
   extraEnvironmentVars:
     SSL_CERT_FILE: /etc/idpk/ca.crt
+
+# IdPlatformKit's own settings, read by the configuration template above.
+idpk:
+  # static (local profile, the openbao-unseal Secret) or gcpckms (gcp
+  # profile, values-gcp.yaml; the key's coordinates come from the
+  # openbao-server Application).
+  seal: static
+  gcpckms:
+    project: ""
+    region: ""
+    keyRing: ""
+    cryptoKey: ""
+    # The KMS plugin (openbao/openbao-plugins, release kms-gcp-v0.1.1), by
+    # its multi-platform index digest.
+    pluginImage: ghcr.io/openbao/openbao-plugin-kms-gcp:v0.1.1@sha256:8cdd065e849c9e2efa95806292d130b332976761e253a42723289ca6f9be3790

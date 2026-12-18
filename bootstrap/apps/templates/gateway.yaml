@@ -84,6 +84,14 @@ spec:
       releaseName: gateway
       valuesObject:
         domain: {{ .Values.domain | quote }}
+        profile: {{ .Values.profile | quote }}
+        {{- if eq .Values.profile "gcp" }}
+        gcp:
+          project: {{ .Values.gcp.project | quote }}
+          dnsZone: {{ .Values.gcp.dnsZone | quote }}
+          gatewayIP: {{ .Values.gcp.gatewayIP | quote }}
+          acmeServer: {{ .Values.gcp.acmeServer | quote }}
+        {{- end }}
   destination:
     server: https://kubernetes.default.svc
   syncPolicy:
