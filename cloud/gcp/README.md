@@ -48,9 +48,10 @@ The cloud installation has its own file, `.idpk-gcp.env` (`IDPK_ENV=.idpk-gcp.en
 
 ## Prerequisites
 
-`brew install opentofu && brew install --cask gcloud-cli`, then:
+`brew install opentofu && brew install --cask gcloud-cli`, with gcloud's `bin` on the `PATH` (`/opt/homebrew/share/google-cloud-sdk/bin`), then:
 
 ```sh
+gcloud components install gke-gcloud-auth-plugin   # kubectl's sign-in to GKE
 gcloud auth login && gcloud auth application-default login
 gcloud projects create <project-id>
 gcloud billing projects link <project-id> --billing-account <billing-account-id>

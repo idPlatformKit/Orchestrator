@@ -737,6 +737,7 @@ require-gcp:
 	@[ -n "$(IDPK_GCP_PROJECT)" ] || { echo "Set IDPK_GCP_PROJECT (and IDPK_DNS_ZONE) in $(IDPK_ENV): see cloud/gcp/README.md"; exit 1; }
 	@command -v tofu >/dev/null || { echo "tofu is missing (brew install opentofu)"; exit 1; }
 	@command -v gcloud >/dev/null || { echo "gcloud is missing (brew install --cask gcloud-cli)"; exit 1; }
+	@command -v gke-gcloud-auth-plugin >/dev/null || { echo "kubectl needs gke-gcloud-auth-plugin: gcloud components install gke-gcloud-auth-plugin"; exit 1; }
 
 ## Creates the bucket holding both stacks' state (once per project).
 cloud-state-bucket: require-gcp
@@ -780,6 +781,9 @@ cloud-kubeconfig: require-gcp
 ## Installs the platform on the GKE cluster with Argo CD, in the gcp profile.
 cloud-gitops: cloud-init
 	$(call CLOUD_TOFU,cluster) output -json root_values > $(CLOUD_DIR)/root-values.json
+	@# IDPK_ACME_SERVER=staging while testing: Let's Encrypt allows 5
+	@# certificates a week for the same names.
+	$(if $(filter staging,$(IDPK_ACME_SERVER)),yq -i -o json '.gcp.acmeServer = "https://acme-staging-v02.api.letsencrypt.org/directory"' $(CLOUD_DIR)/root-values.json)
 	@[ "$(IDPK_PROFILE)" = gcp ] || { echo "Set IDPK_PROFILE=gcp in $(IDPK_ENV)"; exit 1; }
 	$(MAKE) CLOUD_ROOT_VALUES=$(CLOUD_DIR)/root-values.json \
 		argocd-install sops-age-secret portal-token-secret gitops-root-apply gitops-wait
