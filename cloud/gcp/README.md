@@ -123,6 +123,8 @@ Each of these failed on the first GKE install, and is fixed in the code:
 
 ## A forgotten cluster stops by itself
 
+> **Status:** written, not yet run against a cluster. Checked so far: with no cluster, `make cloud-ttl` found and deleted the two disks earlier `cloud-down`s had left.
+
 A cluster left running costs about €4 a day. `make cloud-up` labels the GKE cluster `idpk-expires` with a Unix time, `CLOUD_TTL` hours later (default 4; `make cloud-up CLOUD_TTL=8`). `make cloud-extend CLOUD_TTL=<hours>` moves it to that many hours from now (with gcloud: OpenTofu ignores later changes of that label).
 
 Every 30 minutes, the `cloud-ttl` workflow (`.github/workflows/cloud-ttl.yaml`) runs `scripts/cloud-stop.sh check`. Past the expiry, it deletes what's billed by the hour:
