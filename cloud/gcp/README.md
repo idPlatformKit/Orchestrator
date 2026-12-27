@@ -2,7 +2,7 @@
 
 The infrastructure the platform runs on in the cloud ([#38](https://github.com/idPlatformKit/Orchestrator/issues/38)), in OpenTofu. Crossplane can't create the cluster it runs on, so this part is outside it.
 
-> **Status:** runs end to end on the demo project (`idplatformkit-demo`, `https://portal.demo.idpk.xyz`). On 2026-12-18, a clean `cloud-down`, `cloud-up`, `cloud-gitops` with no manual step gave 23 Argo CD applications Synced and Healthy, and `make try-tenant`, `try-openbao` and `try-postgres-database` passed on GKE. Signing in with GitHub in a browser worked on the portal, Argo CD and OpenBao (OIDC). The cost of an hour isn't measured yet (billing data lags by a day).
+> **Status:** runs end to end on the demo project (`idplatformkit-demo`, `https://portal.demo.idpk.xyz`). On 2026-12-18, a clean `cloud-down`, `cloud-up`, `cloud-gitops` with no manual step gave 23 Argo CD applications Synced and Healthy, and `make try-tenant`, `try-openbao` and `try-postgres-database` passed on GKE. Signing in with GitHub in a browser worked on the portal, Argo CD and OpenBao (OIDC). An hour costs about €0.18, measured (below).
 
 ## Two stacks
 
@@ -92,6 +92,22 @@ Measured (2026-12-18, europe-west1-b):
 | `make cloud-gitops` | 15 min 31 s | Argo CD, then the platform's waves |
 | `make cloud-down` | 10 min 24 s | |
 
+## Cost
+
+Measured on 2026-12-18 from the billing report of the demo project, for the whole day: two runs, 3 h 44 min of environment in total (from the audit logs: 09:22 to 10:59 and 11:00 to 13:07 UTC), plus the foundation.
+
+| Service | Cost | |
+|---|---|---|
+| Compute Engine | €0.56 | two `e2-standard-4` spot nodes and their disks |
+| Networking | €0.07 | the load balancer and the static IP (€0.10, €0.03 of it discounted) |
+| Cloud SQL | €0.04 | `db-f1-micro`, 10 GB HDD |
+| Cloud DNS | €0.01 | both zones and their queries |
+| Cloud KMS | €0.00 | |
+| Kubernetes Engine | €0.00 | the cluster's €0.34 management fee, covered by GKE's free tier |
+| **Total** | **€0.67** | **about €0.18 an hour** |
+
+Without the free tier (a second cluster on the same billing account, or a regional one), add the management fee: about €0.09 an hour. While nothing runs, the foundation costs cents a month.
+
 ## What the first run taught
 
 Each of these failed on the first GKE install, and is fixed in the code:
@@ -107,4 +123,3 @@ Each of these failed on the first GKE install, and is fixed in the code:
 
 - A TTL that destroys a forgotten cluster.
 - Authentication: GKE doesn't let us configure the API server's authentication like kind does (`local/authentication-config.yaml`). Dex groups for kubectl and the GitHub Actions identity have to go through Google's own mechanisms, or stay local-only. To check.
-- The measured cost of an hour of demo.
