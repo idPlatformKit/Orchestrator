@@ -67,6 +67,7 @@ IDPK_PROFILE=gcp
 IDPK_GCP_PROJECT=<project-id>
 IDPK_GCP_BILLING_ACCOUNT=<billing-account-id>   # for the budget alert
 IDPK_DNS_ZONE=idpk.xyz                          # the domain delegated to Cloud DNS
+IDPK_CLOUD_TTL_REPO=<org>/Orchestrator          # optional: the repository whose cloud-ttl workflow stops a forgotten cluster
 ```
 
 Then `IDPK_ENV=.idpk-gcp.env make setup`: the OAuth Apps (callbacks on `IDPK_DOMAIN`) and the installation's secrets. setup keeps the lines above.
@@ -80,6 +81,7 @@ make cloud-up           # cluster, Cloud SQL, IP and record; kubeconfig in .idpk
 make cloud-gitops       # Argo CD, then the platform in the gcp profile
 make status
 make cloud-down         # destroys all of it; the foundation stays
+make cloud-extend CLOUD_TTL=2   # the cluster now expires in 2 hours
 ```
 
 `make cloud-plan` shows what `cloud-up` would change.
@@ -119,7 +121,25 @@ Each of these failed on the first GKE install, and is fixed in the code:
 - **New commits not applied.** The root Application keeps retrying the sync it started, on the commit it started with, as long as one of its waves fails. Terminating that operation (`status.operationState.phase: Terminating`) let it start again on the latest commit.
 - **kubectl needs `gke-gcloud-auth-plugin`** (prerequisites above).
 
+## A forgotten cluster stops by itself
+
+> **Status:** written, not yet run against a cluster. Checked so far: with no cluster, `make cloud-ttl` found and deleted the two disks earlier `cloud-down`s had left.
+
+A cluster left running costs about €4 a day. `make cloud-up` labels the GKE cluster `idpk-expires` with a Unix time, `CLOUD_TTL` hours later (default 4; `make cloud-up CLOUD_TTL=8`). `make cloud-extend CLOUD_TTL=<hours>` moves it to that many hours from now (with gcloud: OpenTofu ignores later changes of that label).
+
+Every 30 minutes, the `cloud-ttl` workflow (`.github/workflows/cloud-ttl.yaml`) runs `scripts/cloud-stop.sh check`. Past the expiry, it deletes what's billed by the hour:
+
+- the GKE cluster (GKE removes the Gateway's load balancer with it);
+- the Cloud SQL instance;
+- the wildcard record, then the static IP it points at;
+- the disks the cluster's volumes left behind. Every `cloud-down` left OpenBao's 1 GB volume behind until this script; `make cloud-down` now runs it too.
+
+The free parts stay (network, private DNS zone, IAM grants): the next `make cloud-up` re-creates the rest on top of them. `make cloud-ttl` runs the same check from your machine.
+
+**Why not `make cloud-down` in CI.** `tofu destroy` also removes the stack's IAM grants, which needs project IAM admin: a CI identity holding it could grant itself anything. The workflow's identity has a custom role, `idpkCloudTtl`, with only the delete permissions above. It signs in with GitHub's OIDC token through workload identity federation, without a key, and only from the `main` branch of `IDPK_CLOUD_TTL_REPO` (the foundation's provider condition).
+
+Setting it up: `IDPK_CLOUD_TTL_REPO` in `.idpk-gcp.env`, `make cloud-foundation` (prints `ttl_workload_identity_provider`), then four repository variables on that repository: `IDPK_GCP_PROJECT`, `IDPK_GCP_WORKLOAD_IDENTITY_PROVIDER`, `IDPK_DOMAIN`, `IDPK_DNS_ZONE`. Without them, the workflow skips its job.
+
 ## Not done yet
 
-- A TTL that destroys a forgotten cluster.
 - Authentication: GKE doesn't let us configure the API server's authentication like kind does (`local/authentication-config.yaml`). Dex groups for kubectl and the GitHub Actions identity have to go through Google's own mechanisms, or stay local-only. To check.

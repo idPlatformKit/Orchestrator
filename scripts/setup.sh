@@ -302,7 +302,7 @@ umask 077
 # Settings setup doesn't ask for (the cloud profile's IDPK_GCP_*,
 # IDPK_DNS_ZONE...) are kept.
 kept=''
-[ -f "$ENV_FILE" ] && kept=$(grep -E '^(IDPK_GCP_[A-Z_]+|IDPK_DNS_ZONE|IDPK_PROFILE)=' "$ENV_FILE" || true)
+[ -f "$ENV_FILE" ] && kept=$(grep -E '^(IDPK_GCP_[A-Z_]+|IDPK_CLOUD_[A-Z_]+|IDPK_DNS_ZONE|IDPK_PROFILE)=' "$ENV_FILE" || true)
 cat > "$ENV_FILE" <<EOF
 # IdPlatformKit installation, written by \`make setup\`. Git-ignored: it holds
 # the OAuth Apps' client secrets. Read by the Makefile.

@@ -25,3 +25,9 @@ variable "monthly_budget" {
   type        = number
   default     = 20
 }
+
+variable "ttl_repository" {
+  description = "GitHub repository (owner/name) whose cloud-ttl workflow may stop the cluster, through workload identity federation. Empty: no TTL identity."
+  type        = string
+  default     = ""
+}

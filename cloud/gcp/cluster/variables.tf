@@ -59,3 +59,8 @@ variable "postgres_password_version" {
   type        = number
   default     = 1
 }
+
+variable "expires_at" {
+  description = "Unix time after which the cloud-ttl workflow stops the cluster. Set by make cloud-up (now + CLOUD_TTL hours)."
+  type        = number
+}

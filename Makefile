@@ -728,10 +728,17 @@ export IDPK_PROFILE
 CLOUD_TOFU = tofu -chdir=cloud/gcp/$(1)
 CLOUD_VARS = -var project_id=$(IDPK_GCP_PROJECT) -var region=$(IDPK_GCP_REGION)
 CLOUD_CLUSTER_VARS = $(CLOUD_VARS) -var zone=$(IDPK_GCP_ZONE) -var state_bucket=$(IDPK_GCP_STATE_BUCKET) \
-	-var domain=$(IDPK_DOMAIN)
+	-var domain=$(IDPK_DOMAIN) -var expires_at=$(CLOUD_EXPIRES_AT)
+# A new cluster expires CLOUD_TTL hours after cloud-up: the cloud-ttl workflow
+# (or `make cloud-ttl`) then stops it. OpenTofu ignores later changes of the
+# label, made by `make cloud-extend`.
+CLOUD_TTL ?= 4
+CLOUD_EXPIRES_AT = $(shell echo $$(( $$(date +%s) + $(CLOUD_TTL) * 3600 )))
+CLOUD_STOP = IDPK_GCP_PROJECT=$(IDPK_GCP_PROJECT) IDPK_GCP_ZONE=$(IDPK_GCP_ZONE) IDPK_GCP_REGION=$(IDPK_GCP_REGION) \
+	IDPK_DOMAIN=$(IDPK_DOMAIN) IDPK_DNS_ZONE=$(IDPK_DNS_ZONE) IDPK_CLOUD_TTL_HOURS=$(CLOUD_TTL) scripts/cloud-stop.sh
 
 .PHONY: require-gcp cloud-state-bucket cloud-foundation cloud-init cloud-plan cloud-up cloud-down \
-	cloud-gitops cloud-kubeconfig
+	cloud-gitops cloud-kubeconfig cloud-extend cloud-ttl
 
 require-gcp:
 	@[ -n "$(IDPK_GCP_PROJECT)" ] || { echo "Set IDPK_GCP_PROJECT (and IDPK_DNS_ZONE) in $(IDPK_ENV): see cloud/gcp/README.md"; exit 1; }
@@ -751,8 +758,9 @@ cloud-foundation: cloud-state-bucket
 	@[ -n "$(IDPK_DNS_ZONE)" ] || { echo "Set IDPK_DNS_ZONE in $(IDPK_ENV) (e.g. idpk.xyz)"; exit 1; }
 	$(call CLOUD_TOFU,foundation) init -input=false -reconfigure -backend-config=bucket=$(IDPK_GCP_STATE_BUCKET)
 	$(call CLOUD_TOFU,foundation) apply $(CLOUD_VARS) -var dns_zone=$(IDPK_DNS_ZONE) \
-		-var billing_account=$(IDPK_GCP_BILLING_ACCOUNT)
+		-var billing_account=$(IDPK_GCP_BILLING_ACCOUNT) -var ttl_repository=$(IDPK_CLOUD_TTL_REPO)
 	@$(call CLOUD_TOFU,foundation) output name_servers
+	@$(call CLOUD_TOFU,foundation) output ttl_workload_identity_provider
 
 cloud-init: require-gcp require-config
 	@case "$(IDPK_DOMAIN)" in *.$(IDPK_DNS_ZONE)) ;; *) \
@@ -770,7 +778,8 @@ cloud-plan: cloud-init
 cloud-up: cloud-init
 	$(CLOUD_PG_PASSWORD) $(call CLOUD_TOFU,cluster) apply $(CLOUD_CLUSTER_VARS)
 	$(MAKE) cloud-kubeconfig
-	@echo "Cluster ready. Install the platform with: IDPK_ENV=$(IDPK_ENV) make cloud-gitops"
+	@echo "Cluster ready. It expires in $(CLOUD_TTL) h: make cloud-extend CLOUD_TTL=<hours from now> to keep it."
+	@echo "Install the platform with: IDPK_ENV=$(IDPK_ENV) make cloud-gitops"
 
 cloud-kubeconfig: require-gcp
 	@mkdir -p $(CLOUD_DIR)
@@ -788,4 +797,15 @@ cloud-gitops: cloud-init
 ## Destroys everything cloud-up created. The foundation stays.
 cloud-down: cloud-init
 	TF_VAR_postgres_password=unused $(call CLOUD_TOFU,cluster) destroy $(CLOUD_CLUSTER_VARS)
+	@# The disks of the cluster's PersistentVolumes outlive it.
+	$(CLOUD_STOP) now
 	rm -f $(CLOUD_KUBECONFIG) $(CLOUD_DIR)/root-values.json
+
+## Moves the cluster's expiry to CLOUD_TTL hours from now (default 4).
+cloud-extend: require-gcp
+	gcloud container clusters update idplatformkit --zone $(IDPK_GCP_ZONE) --project $(IDPK_GCP_PROJECT) \
+		--update-labels idpk-expires=$(CLOUD_EXPIRES_AT)
+
+## What the cloud-ttl workflow runs: stops the cluster if it has expired.
+cloud-ttl: require-gcp
+	$(CLOUD_STOP) check
