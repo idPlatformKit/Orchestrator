@@ -96,6 +96,15 @@ resource "google_container_cluster" "idpk" {
   initial_node_count       = 1
   deletion_protection      = false
 
+  # When the cloud-ttl workflow stops the cluster (scripts/cloud-stop.sh).
+  # `make cloud-extend` moves it with gcloud: OpenTofu leaves it alone.
+  resource_labels = {
+    idpk-expires = tostring(var.expires_at)
+  }
+  lifecycle {
+    ignore_changes = [resource_labels["idpk-expires"]]
+  }
+
   release_channel {
     channel = "REGULAR"
   }

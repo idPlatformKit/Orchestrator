@@ -1,0 +1,38 @@
+name: cloud-ttl
+
+# Stops the on-demand GCP cluster once its idpk-expires label is past
+# (cloud/gcp/README.md). Runs only in a repository configured for it:
+# repository variables IDPK_GCP_PROJECT, IDPK_GCP_WORKLOAD_IDENTITY_PROVIDER
+# (the foundation's ttl_workload_identity_provider output), IDPK_DOMAIN and
+# IDPK_DNS_ZONE. The identity only exists for this repository's main branch.
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: cloud-ttl
+
+jobs:
+  stop-expired:
+    if: vars.IDPK_GCP_WORKLOAD_IDENTITY_PROVIDER != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          project_id: ${{ vars.IDPK_GCP_PROJECT }}
+          workload_identity_provider: ${{ vars.IDPK_GCP_WORKLOAD_IDENTITY_PROVIDER }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Stop the cluster if it has expired
+        env:
+          IDPK_GCP_PROJECT: ${{ vars.IDPK_GCP_PROJECT }}
+          IDPK_DOMAIN: ${{ vars.IDPK_DOMAIN }}
+          IDPK_DNS_ZONE: ${{ vars.IDPK_DNS_ZONE }}
+        run: scripts/cloud-stop.sh check

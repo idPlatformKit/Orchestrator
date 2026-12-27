@@ -17,3 +17,8 @@ output "openbao_seal_key" {
     id         = google_kms_crypto_key.openbao_seal.id
   }
 }
+
+output "ttl_workload_identity_provider" {
+  description = "The cloud-ttl workflow's repository variable IDPK_GCP_WORKLOAD_IDENTITY_PROVIDER."
+  value       = var.ttl_repository == "" ? "" : google_iam_workload_identity_pool_provider.github[0].name
+}
